@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Nom de l'appli sous l'icône, et celui à dire : « OK Google, ouvre … » -->
+    <string name="app_name">Grosses Têtes</string>
+
+    <string name="show_name">Les Grosses Têtes</string>
+    <string name="now_playing">À écouter</string>
+    <string name="play">▶ Lecture</string>
+    <string name="pause">⏸ Pause</string>
+    <string name="back">−30 s</string>
+    <string name="fwd">+30 s</string>
+    <string name="refresh">Actualiser</string>
+    <string name="refresh_requested">Mise à jour demandée…</string>
+    <string name="autoplay">Lecture automatique à l\'ouverture</string>
+    <string name="list_title">Intégrales de la semaine</string>
+    <string name="no_episode">Aucune émission pour l\'instant</string>
+    <string name="nothing_new">Pas de nouvelle émission depuis la dernière écoutée</string>
+    <string name="play_error">Erreur de lecture : %1$s</string>
+</resources>

@@ -1,0 +1,78 @@
+package fr.jbp.grossestetes
+
+import android.content.Context
+import android.net.ConnectivityManager
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+
+/**
+ * Tâche de fond : relit le flux, met à jour la liste et télécharge
+ * l'émission à reprendre + la plus récente.
+ */
+class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+
+    override suspend fun doWork(): Result = LOCK.withLock {
+        withContext(Dispatchers.IO) { refresh() }
+    }
+
+    private fun refresh(): Result {
+        val store = Store(applicationContext)
+        return try {
+            store.status = "Mise à jour de la liste…"
+            val fresh = Feed.fetch().take(15)
+            if (fresh.isNotEmpty()) {
+                // On garde l'émission en cours même si elle a disparu du flux.
+                val cur = store.currentGuid
+                val keptOld = store.episodes().filter { old ->
+                    old.guid == cur && fresh.none { it.guid == old.guid }
+                }
+                store.saveEpisodes((fresh + keptOld).sortedByDescending { it.pubDateMs })
+            }
+
+            val allowDownload = inputData.getBoolean(KEY_FORCE, false) || isUnmetered()
+            if (allowDownload) {
+                for (ep in store.downloadTargets()) {
+                    if (isStopped) break
+                    if (store.isDownloaded(ep.guid)) continue
+                    var last = -5
+                    store.download(ep) { pct ->
+                        if (pct >= last + 5) {
+                            last = pct
+                            store.status = "Téléchargement : ${ep.shortTitle()} ($pct %)"
+                        }
+                    }
+                    store.notifyFilesChanged()
+                }
+                store.cleanup()
+                store.notifyFilesChanged()
+            }
+
+            val time = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+            store.status = when {
+                fresh.isEmpty() -> "Aucune intégrale de la semaine dans le flux pour l'instant ($time)"
+                !allowDownload -> "Liste à jour à $time (téléchargement en Wi-Fi)"
+                else -> "À jour à $time"
+            }
+            Result.success()
+        } catch (e: Exception) {
+            store.status = "Échec de la mise à jour : ${e.message ?: e.javaClass.simpleName}"
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+
+    private fun isUnmetered(): Boolean {
+        val cm = applicationContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        return cm.activeNetwork != null && !cm.isActiveNetworkMetered
+    }
+
+    companion object {
+        const val KEY_FORCE = "force"
+        private val LOCK = Mutex()
+    }
+}
