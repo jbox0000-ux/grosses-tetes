@@ -25,7 +25,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val store = Store(applicationContext)
         return try {
             store.status = "Mise à jour de la liste…"
-            val fresh = Feed.fetch().take(15)
+            val fresh = Feed.fetch().take(30)
             if (fresh.isNotEmpty()) {
                 // On garde l'émission en cours même si elle a disparu du flux.
                 val cur = store.currentGuid
@@ -35,11 +35,20 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 store.saveEpisodes((fresh + keptOld).sortedByDescending { it.pubDateMs })
             }
 
-            val allowDownload = inputData.getBoolean(KEY_FORCE, false) || isUnmetered()
+            val force = inputData.getBoolean(KEY_FORCE, false)
+            val allowDownload = force || isUnmetered()
             if (allowDownload) {
+                store.cleanup() // libère d'abord la place (n-2 et avant)
+                val start = System.currentTimeMillis()
                 for (ep in store.downloadTargets()) {
                     if (isStopped) break
                     if (store.isDownloaded(ep.guid)) continue
+                    // Android limite une tâche de fond à 10 min : au-delà de 6 min,
+                    // on passe la main à une nouvelle tâche qui continue la suite.
+                    if (System.currentTimeMillis() - start > 6 * 60_000L) {
+                        App.refreshNow(applicationContext, force)
+                        break
+                    }
                     var last = -5
                     store.download(ep) { pct ->
                         if (pct >= last + 5) {

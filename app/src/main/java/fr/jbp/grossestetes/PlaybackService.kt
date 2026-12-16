@@ -9,6 +9,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -29,10 +30,11 @@ class PlaybackService : MediaSessionService() {
     private lateinit var store: Store
     private val handler = Handler(Looper.getMainLooper())
 
+    // Suivi continu : position écrite sur le disque toutes les 2 secondes pendant la lecture.
     private val saver = object : Runnable {
         override fun run() {
             savePosition()
-            handler.postDelayed(this, 5_000)
+            handler.postDelayed(this, 2_000)
         }
     }
 
@@ -66,11 +68,22 @@ class PlaybackService : MediaSessionService() {
                         store.setFinished(it, true)
                         store.savePosition(it, 0L)
                     }
+                    // Le cache glisse : on télécharge la suite et on supprime n-2.
+                    App.refreshNow(this@PlaybackService, force = false)
                 }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.mediaId?.takeIf { it.isNotEmpty() }?.let { store.currentGuid = it }
+                mediaItem?.mediaId?.takeIf { it.isNotEmpty() }?.let {
+                    store.currentGuid = it
+                    // Nouvelle émission en cours : le cache glisse autour d'elle.
+                    App.refreshNow(this@PlaybackService, force = false)
+                }
+            }
+
+            // Coupure réseau, fichier illisible… : on mémorise la position pour reprendre.
+            override fun onPlayerError(error: PlaybackException) {
+                savePosition()
             }
         })
 

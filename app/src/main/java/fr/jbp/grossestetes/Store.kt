@@ -11,13 +11,18 @@ import java.io.IOException
 /**
  * Tout ce que l'appli mémorise : liste des émissions, position d'écoute de chacune,
  * émission en cours, fichiers téléchargés.
+ *
+ * Les positions d'écoute sont dans un petit fichier à part, écrit de façon
+ * synchrone (commit) : même si l'appli est tuée ou le téléphone s'éteint,
+ * la dernière position enregistrée est bien sur le disque.
  */
 class Store(context: Context) {
     private val app = context.applicationContext
     val prefs: SharedPreferences = app.getSharedPreferences("grossestetes", Context.MODE_PRIVATE)
+    private val positions: SharedPreferences = app.getSharedPreferences("positions", Context.MODE_PRIVATE)
     private val dir: File = File(app.filesDir, "episodes").apply { mkdirs() }
 
-    // ---------- Liste des émissions ----------
+    // ---------- Liste des émissions (la plus récente en premier) ----------
 
     fun episodes(): List<Episode> {
         val raw = prefs.getString(KEY_EPISODES, null) ?: return emptyList()
@@ -42,23 +47,34 @@ class Store(context: Context) {
 
     val lastRefresh: Long get() = prefs.getLong(KEY_LAST_REFRESH, 0L)
 
-    // ---------- Position d'écoute ----------
+    // ---------- Suivi de lecture (écriture immédiate sur le disque) ----------
 
-    fun position(guid: String): Long = prefs.getLong("pos_$guid", 0L)
+    fun position(guid: String): Long = positions.getLong("pos_$guid", 0L)
 
     fun savePosition(guid: String, ms: Long) {
-        prefs.edit().putLong("pos_$guid", ms.coerceAtLeast(0L)).apply()
+        positions.edit()
+            .putLong("pos_$guid", ms.coerceAtLeast(0L))
+            .putString(KEY_CURRENT, guid)
+            .commit()
     }
 
-    fun isFinished(guid: String): Boolean = prefs.getBoolean("done_$guid", false)
+    fun isFinished(guid: String): Boolean = positions.getBoolean("done_$guid", false)
 
     fun setFinished(guid: String, done: Boolean) {
-        prefs.edit().putBoolean("done_$guid", done).apply()
+        positions.edit().putBoolean("done_$guid", done).commit()
+    }
+
+    /** Écoutée : marquée finie, ou arrêtée dans la dernière minute (générique de fin). */
+    fun isDone(ep: Episode): Boolean {
+        if (isFinished(ep.guid)) return true
+        return ep.durationMs > 120_000 && position(ep.guid) > ep.durationMs - 60_000
     }
 
     var currentGuid: String?
-        get() = prefs.getString(KEY_CURRENT, null)
-        set(value) = prefs.edit().putString(KEY_CURRENT, value).apply()
+        get() = positions.getString(KEY_CURRENT, null)
+        set(value) {
+            positions.edit().putString(KEY_CURRENT, value).commit()
+        }
 
     var autoPlay: Boolean
         get() = prefs.getBoolean(KEY_AUTOPLAY, true)
@@ -71,7 +87,7 @@ class Store(context: Context) {
     /**
      * L'émission à lancer quand on ouvre l'appli :
      * - celle en cours si elle n'est pas finie (reprise là où on s'est arrêté) ;
-     * - sinon l'émission qui suit (la plus ancienne non écoutée, plus récente que celle finie) ;
+     * - sinon l'émission suivante dans l'ordre de diffusion ;
      * - au tout premier lancement : la plus récente.
      * Renvoie null s'il n'y a rien de nouveau.
      */
@@ -79,13 +95,17 @@ class Store(context: Context) {
         val eps = episodes()
         if (eps.isEmpty()) return null
         val cur = currentGuid?.let { g -> eps.firstOrNull { it.guid == g } }
-            ?: return eps.firstOrNull { !isFinished(it.guid) }
-        if (!isFinished(cur.guid)) return cur
-        return eps.filter { it.pubDateMs > cur.pubDateMs && !isFinished(it.guid) }
+            ?: return eps.firstOrNull { !isDone(it) }
+        if (!isDone(cur)) return cur
+        return eps.filter { it.pubDateMs > cur.pubDateMs && !isDone(it) }
             .minByOrNull { it.pubDateMs }
     }
 
-    // ---------- Fichiers ----------
+    /** L'émission qui sert de repère pour le cache : celle à reprendre, sinon la dernière écoutée. */
+    private fun anchor(): Episode? =
+        resumeTarget() ?: currentGuid?.let { episode(it) } ?: episodes().firstOrNull()
+
+    // ---------- Fichiers : cache glissant ----------
 
     fun file(guid: String) = File(dir, safeName(guid) + ".mp3")
 
@@ -97,24 +117,27 @@ class Store(context: Context) {
         return if (f.exists()) Uri.fromFile(f) else Uri.parse(ep.url)
     }
 
-    /** Ce qu'il faut avoir sur le téléphone : l'émission à reprendre et la plus récente. */
+    /**
+     * Cache glissant autour de l'émission en cours (n) :
+     * n, puis n+1, n+2, n+3 (les suivantes), puis n-1 (la précédente).
+     * Tout le reste (n-2 et avant) est supprimé par cleanup().
+     */
     fun downloadTargets(): List<Episode> {
-        val result = linkedSetOf<Episode>()
-        resumeTarget()?.let { result += it }
-        episodes().firstOrNull()?.let { if (!isFinished(it.guid)) result += it }
-        return result.toList()
+        val chrono = episodes().sortedBy { it.pubDateMs } // de la plus ancienne à la plus récente
+        val a = anchor() ?: return emptyList()
+        val i = chrono.indexOfFirst { it.guid == a.guid }
+        if (i < 0) return listOf(a)
+        val order = listOf(i, i + 1, i + 2, i + 3, i - 1)
+        return order.filter { it in chrono.indices }.map { chrono[it] }
     }
 
-    /** Supprime les fichiers des émissions déjà écoutées ou trop anciennes. */
+    /** Supprime tout ce qui n'est pas dans le cache glissant (n-2 et avant, au-delà de n+3). */
     fun cleanup() {
-        val keep = mutableSetOf<String>()
+        val keep = downloadTargets().map { safeName(it.guid) }.toMutableSet()
         currentGuid?.let { keep += safeName(it) }
-        resumeTarget()?.let { keep += safeName(it.guid) }
-        episodes().take(5).filter { !isFinished(it.guid) }.forEach { keep += safeName(it.guid) }
         dir.listFiles()?.forEach { f ->
-            val stale = f.name.endsWith(".part") ||
-                (f.name.endsWith(".mp3") && f.nameWithoutExtension !in keep)
-            if (stale) f.delete()
+            val base = f.name.removeSuffix(".part").removeSuffix(".mp3")
+            if (base !in keep) f.delete()
         }
     }
 
@@ -141,6 +164,7 @@ class Store(context: Context) {
                         done += n
                         if (total > 0) onProgress((done * 100 / total).toInt())
                     }
+                    out.fd.sync()
                 }
             }
             if (total > 0 && done < total) throw IOException("téléchargement incomplet")

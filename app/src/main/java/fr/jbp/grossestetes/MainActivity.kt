@@ -174,11 +174,14 @@ class MainActivity : Activity() {
                 store.savePosition(oldId, c.currentPosition)
             }
         }
-        if (store.isFinished(ep.guid)) {
+        if (store.isDone(ep)) {
             store.setFinished(ep.guid, false)
             store.savePosition(ep.guid, 0L)
         }
         store.currentGuid = ep.guid
+        // Reprise avec 3 secondes de recul pour ne pas perdre le début de la phrase.
+        val saved = store.position(ep.guid)
+        val start = if (saved > 3_000) saved - 3_000 else 0L
         val item = MediaItem.Builder()
             .setMediaId(ep.guid)
             .setMediaMetadata(
@@ -188,7 +191,7 @@ class MainActivity : Activity() {
                     .build()
             )
             .build()
-        c.setMediaItem(item, store.position(ep.guid))
+        c.setMediaItem(item, start)
         c.prepare()
         c.play()
         refreshList()
@@ -286,7 +289,7 @@ class MainActivity : Activity() {
     private fun describe(ep: Episode): String {
         val pos = store.position(ep.guid)
         val listening = when {
-            store.isFinished(ep.guid) -> "Écoutée"
+            store.isDone(ep) -> "Écoutée"
             pos > 0 -> "Arrêtée à ${formatHuman(pos)} sur ${formatHuman(ep.durationMs)}"
             else -> "Pas encore écoutée · ${formatHuman(ep.durationMs)}"
         }

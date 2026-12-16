@@ -1,11 +1,15 @@
-# Grosses Têtes – appli perso (version 0.1)
+# Grosses Têtes – appli perso (version 0.2)
 
 ## Ce que fait l'appli
 
 - Ne montre que les **intégrales du lundi au vendredi** (pas les best-of, extraits, pépites, ni les rediffusions du week-end).
-- **Reprend à la seconde près** là où tu t'es arrêté (position enregistrée toutes les 5 secondes).
-- Quand une émission est finie, l'appli passe à la **suivante** à la prochaine ouverture.
-- **Télécharge tout seul** l'émission à reprendre et la plus récente, toutes les 2 heures, **en Wi-Fi uniquement**.
+- **Suivi de lecture continu** : la position est écrite sur le téléphone toutes les 2 secondes, ainsi qu'à chaque pause, coupure réseau ou fermeture.
+  Même après un plantage, un arrêt forcé ou une batterie vide, l'appli reprend sur l'émission en cours, 3 secondes avant l'endroit où tu t'étais arrêté.
+- Quand une émission est finie (ou arrêtée dans sa dernière minute), l'appli passe à la **suivante** dans l'ordre de diffusion.
+- **Cache glissant** autour de l'émission en cours (n) : n, les **3 suivantes** (n+1 à n+3) et la **précédente** (n-1) restent sur le téléphone.
+  Dès que tu passes à l'émission suivante, la n-2 est supprimée et une nouvelle émission est téléchargée.
+  Cela occupe environ 500 Mo (5 émissions de 1 h 40).
+- Téléchargements **en Wi-Fi uniquement**, vérifiés toutes les 2 heures et à chaque changement d'émission.
   Le bouton « Actualiser » force la mise à jour et le téléchargement, même en 4G/5G.
 - Si l'émission n'est pas encore téléchargée, elle est lue en direct depuis internet.
 - **Lecture automatique à l'ouverture** : « OK Google, ouvre Grosses Têtes » relance l'émission.
