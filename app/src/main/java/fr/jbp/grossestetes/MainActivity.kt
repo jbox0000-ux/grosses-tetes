@@ -11,7 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.Button
-import android.widget.CheckBox
+import android.view.WindowManager
 import android.widget.ListView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -42,10 +42,25 @@ class MainActivity : Activity() {
     private var controller: MediaController? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    private var pendingAutoPlay = false
-    private var autoPlayAfterRefresh = false
+    private var loadAfterRefresh = false
     private var dragging = false
     private var tick = 0
+
+    // Écran allumé pendant 5 minutes après l'ouverture ou le dernier appui.
+    private val screenOff = Runnable {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun keepScreenOn() {
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        handler.removeCallbacks(screenOff)
+        handler.postDelayed(screenOff, 5 * 60_000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        keepScreenOn()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -65,10 +80,6 @@ class MainActivity : Activity() {
             statusText.setText(R.string.refresh_requested)
             App.refreshNow(this, force = true)
         }
-
-        val auto = findViewById<CheckBox>(R.id.autoPlay)
-        auto.isChecked = store.autoPlay
-        auto.setOnCheckedChangeListener { _, checked -> store.autoPlay = checked }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
@@ -95,13 +106,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
 
-        // Lecture automatique à chaque ouverture de l'appli (« OK Google, ouvre … »),
-        // sauf après une simple rotation d'écran ou un appui sur la notification.
-        val fromNotification = intent?.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false) == true
-        intent?.removeExtra(EXTRA_FROM_NOTIFICATION)
-        pendingAutoPlay = store.autoPlay && !lastStopWasConfigChange && !fromNotification
-        lastStopWasConfigChange = false
-
+        keepScreenOn()
         store.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         refreshList()
         statusText.text = store.status
@@ -119,18 +124,16 @@ class MainActivity : Activity() {
             controller = c
             c.addListener(playerListener)
             refreshList()
-            if (pendingAutoPlay) {
-                pendingAutoPlay = false
-                autoResume()
-            }
+            loadResumeTarget()
         }, ContextCompat.getMainExecutor(this))
 
         handler.post(ticker)
     }
 
     override fun onStop() {
-        lastStopWasConfigChange = isChangingConfigurations
         handler.removeCallbacks(ticker)
+        handler.removeCallbacks(screenOff)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
@@ -141,13 +144,16 @@ class MainActivity : Activity() {
 
     // ---------- Lecture ----------
 
-    /** Reprend l'émission en cours à la bonne seconde, ou lance la suivante. */
-    private fun autoResume() {
+    /**
+     * À l'ouverture : prépare l'émission en cours à la bonne seconde, EN PAUSE.
+     * Jamais de lecture automatique : c'est le bouton ▶ qui lance.
+     */
+    private fun loadResumeTarget() {
         val c = controller ?: return
-        if (isActuallyPlaying(c)) return
+        if (c.currentMediaItem != null && c.playbackState != Player.STATE_ENDED) return
         if (store.episodes().isEmpty()) {
-            // Premier lancement : on attend la liste puis on lance.
-            autoPlayAfterRefresh = true
+            // Premier lancement : on attend la liste.
+            loadAfterRefresh = true
             App.refreshNow(this, force = false)
             return
         }
@@ -156,17 +162,12 @@ class MainActivity : Activity() {
             Toast.makeText(this, R.string.nothing_new, Toast.LENGTH_LONG).show()
             return
         }
-        val state = c.playbackState
-        if (c.currentMediaItem?.mediaId == ep.guid &&
-            (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
-        ) {
-            c.play()
-        } else {
-            playEpisode(ep)
-        }
+        prepareEpisode(ep, play = false)
     }
 
-    private fun playEpisode(ep: Episode) {
+    private fun playEpisode(ep: Episode) = prepareEpisode(ep, play = true)
+
+    private fun prepareEpisode(ep: Episode, play: Boolean) {
         val c = controller ?: return
         // On mémorise la position de l'émission qu'on quitte.
         c.currentMediaItem?.mediaId?.let { oldId ->
@@ -193,7 +194,7 @@ class MainActivity : Activity() {
             .build()
         c.setMediaItem(item, start)
         c.prepare()
-        c.play()
+        if (play) c.play()
         refreshList()
     }
 
@@ -239,9 +240,9 @@ class MainActivity : Activity() {
         when (key) {
             Store.KEY_EPISODES, Store.KEY_FILES -> {
                 refreshList()
-                if (autoPlayAfterRefresh && store.episodes().isNotEmpty()) {
-                    autoPlayAfterRefresh = false
-                    autoResume()
+                if (loadAfterRefresh && store.episodes().isNotEmpty()) {
+                    loadAfterRefresh = false
+                    loadResumeTarget()
                 }
             }
             Store.KEY_STATUS -> statusText.text = store.status
@@ -318,6 +319,5 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_FROM_NOTIFICATION = "from_notification"
-        private var lastStopWasConfigChange = false
     }
 }

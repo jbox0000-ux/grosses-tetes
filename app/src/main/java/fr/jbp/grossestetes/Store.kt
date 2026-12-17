@@ -76,10 +76,6 @@ class Store(context: Context) {
             positions.edit().putString(KEY_CURRENT, value).commit()
         }
 
-    var autoPlay: Boolean
-        get() = prefs.getBoolean(KEY_AUTOPLAY, true)
-        set(value) = prefs.edit().putBoolean(KEY_AUTOPLAY, value).apply()
-
     var status: String
         get() = prefs.getString(KEY_STATUS, "") ?: ""
         set(value) = prefs.edit().putString(KEY_STATUS, value).apply()
@@ -120,6 +116,11 @@ class Store(context: Context) {
     /**
      * Cache glissant autour de l'émission en cours (n) :
      * n, puis n+1, n+2, n+3 (les suivantes), puis n-1 (la précédente).
+     *
+     * En cas de retard, on télécharge aussi au-delà de n+3 toute émission non écoutée
+     * qui va bientôt disparaître du flux (parmi les AT_RISK plus anciennes du flux),
+     * et on garde celles qui en ont déjà disparu : aucune émission n'est perdue.
+     *
      * Tout le reste (n-2 et avant) est supprimé par cleanup().
      */
     fun downloadTargets(): List<Episode> {
@@ -127,8 +128,45 @@ class Store(context: Context) {
         val a = anchor() ?: return emptyList()
         val i = chrono.indexOfFirst { it.guid == a.guid }
         if (i < 0) return listOf(a)
-        val order = listOf(i, i + 1, i + 2, i + 3, i - 1)
-        return order.filter { it in chrono.indices }.map { chrono[it] }
+        val base = listOf(i, i + 1, i + 2, i + 3)
+        val atRisk = prefs.getStringSet(KEY_AT_RISK, emptySet()) ?: emptySet()
+        val inFeed = prefs.getStringSet(KEY_FEED_GUIDS, emptySet()) ?: emptySet()
+        val rescue = ((i + 4) until chrono.size).filter { j ->
+            val ep = chrono[j]
+            !isDone(ep) && (ep.guid in atRisk || ep.guid !in inFeed)
+        }
+        return (base + rescue + listOf(i - 1)).distinct()
+            .filter { it in chrono.indices }.map { chrono[it] }
+    }
+
+    /** Mémorise quelles émissions sont dans le flux, et lesquelles vont bientôt en sortir. */
+    fun saveFeedInfo(feed: List<Episode>) {
+        val oldestFirst = feed.sortedBy { it.pubDateMs }
+        prefs.edit()
+            .putStringSet(KEY_FEED_GUIDS, feed.map { it.guid }.toSet())
+            .putStringSet(KEY_AT_RISK, oldestFirst.take(AT_RISK).map { it.guid }.toSet())
+            .apply()
+    }
+
+    /** Date de la plus ancienne émission conservée (n-1) : rien d'antérieur n'est gardé. */
+    val floorMs: Long get() = positions.getLong(KEY_FLOOR, 0L)
+
+    /**
+     * Pas d'historique avant n-1 : retire de la liste les émissions n-2 et antérieures,
+     * oublie leur position d'écoute et supprime leurs fichiers.
+     */
+    fun pruneHistory() {
+        val chrono = episodes().sortedBy { it.pubDateMs }
+        val a = anchor() ?: return
+        val i = chrono.indexOfFirst { it.guid == a.guid }
+        if (i < 0) return
+        val floor = maxOf(floorMs, chrono[maxOf(i - 1, 0)].pubDateMs)
+        val (keep, drop) = chrono.partition { it.pubDateMs >= floor }
+        val edit = positions.edit().putLong(KEY_FLOOR, floor)
+        drop.forEach { edit.remove("pos_${it.guid}").remove("done_${it.guid}") }
+        edit.commit()
+        if (drop.isNotEmpty()) saveEpisodes(keep.sortedByDescending { it.pubDateMs })
+        cleanup()
     }
 
     /** Supprime tout ce qui n'est pas dans le cache glissant (n-2 et avant, au-delà de n+3). */
@@ -183,7 +221,12 @@ class Store(context: Context) {
         const val KEY_EPISODES = "episodes"
         const val KEY_LAST_REFRESH = "last_refresh"
         const val KEY_CURRENT = "current"
-        const val KEY_AUTOPLAY = "autoplay"
+        const val KEY_AT_RISK = "at_risk"
+        const val KEY_FEED_GUIDS = "feed_guids"
+        const val KEY_FLOOR = "floor"
+
+        /** Nombre d'émissions les plus anciennes du flux considérées « sur le départ ». */
+        const val AT_RISK = 3
         const val KEY_STATUS = "status"
         const val KEY_FILES = "files"
     }

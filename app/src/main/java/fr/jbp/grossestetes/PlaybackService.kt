@@ -30,11 +30,11 @@ class PlaybackService : MediaSessionService() {
     private lateinit var store: Store
     private val handler = Handler(Looper.getMainLooper())
 
-    // Suivi continu : position écrite sur le disque toutes les 2 secondes pendant la lecture.
+    // Suivi continu : position écrite sur le disque toutes les 7 secondes pendant la lecture.
     private val saver = object : Runnable {
         override fun run() {
             savePosition()
-            handler.postDelayed(this, 2_000)
+            handler.postDelayed(this, 7_000)
         }
     }
 

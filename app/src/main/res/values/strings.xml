@@ -11,7 +11,6 @@
     <string name="fwd">+30 s</string>
     <string name="refresh">Actualiser</string>
     <string name="refresh_requested">Mise à jour demandée…</string>
-    <string name="autoplay">Lecture automatique à l\'ouverture</string>
     <string name="list_title">Intégrales de la semaine</string>
     <string name="no_episode">Aucune émission pour l\'instant</string>
     <string name="nothing_new">Pas de nouvelle émission depuis la dernière écoutée</string>

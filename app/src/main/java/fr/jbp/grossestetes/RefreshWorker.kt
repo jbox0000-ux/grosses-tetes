@@ -25,18 +25,27 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val store = Store(applicationContext)
         return try {
             store.status = "Mise à jour de la liste…"
-            val fresh = Feed.fetch().take(30)
+            val fresh = Feed.fetch()
             if (fresh.isNotEmpty()) {
-                // On garde l'émission en cours même si elle a disparu du flux.
+                store.saveFeedInfo(fresh)
+                // On garde les émissions sorties du flux si elles sont téléchargées
+                // (ou en cours) : rien n'est perdu en cas de retard.
                 val cur = store.currentGuid
                 val keptOld = store.episodes().filter { old ->
-                    old.guid == cur && fresh.none { it.guid == old.guid }
+                    fresh.none { it.guid == old.guid } &&
+                        (old.guid == cur || store.isDownloaded(old.guid))
                 }
-                store.saveEpisodes((fresh + keptOld).sortedByDescending { it.pubDateMs })
+                val floor = store.floorMs
+                store.saveEpisodes(
+                    (fresh + keptOld).filter { it.pubDateMs >= floor }
+                        .sortedByDescending { it.pubDateMs }
+                )
+                store.pruneHistory() // rien avant n-1
             }
 
             val force = inputData.getBoolean(KEY_FORCE, false)
             val allowDownload = force || isUnmetered()
+            val failed = mutableListOf<String>()
             if (allowDownload) {
                 store.cleanup() // libère d'abord la place (n-2 et avant)
                 val start = System.currentTimeMillis()
@@ -50,11 +59,16 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                         break
                     }
                     var last = -5
-                    store.download(ep) { pct ->
-                        if (pct >= last + 5) {
-                            last = pct
-                            store.status = "Téléchargement : ${ep.shortTitle()} ($pct %)"
+                    try {
+                        store.download(ep) { pct ->
+                            if (pct >= last + 5) {
+                                last = pct
+                                store.status = "Téléchargement : ${ep.shortTitle()} ($pct %)"
+                            }
                         }
+                    } catch (e: Exception) {
+                        failed += ep.shortTitle()
+                        continue // un échec ne bloque pas les autres émissions
                     }
                     store.notifyFilesChanged()
                 }
@@ -66,6 +80,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             store.status = when {
                 fresh.isEmpty() -> "Aucune intégrale de la semaine dans le flux pour l'instant ($time)"
                 !allowDownload -> "Liste à jour à $time (téléchargement en Wi-Fi)"
+                failed.isNotEmpty() -> "À jour à $time, sauf : ${failed.joinToString()} (nouvel essai plus tard)"
                 else -> "À jour à $time"
             }
             Result.success()

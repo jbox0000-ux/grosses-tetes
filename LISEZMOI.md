@@ -1,18 +1,21 @@
-# Grosses Têtes – appli perso (version 0.2)
+# Grosses Têtes – appli perso (version 0.3)
 
 ## Ce que fait l'appli
 
 - Ne montre que les **intégrales du lundi au vendredi** (pas les best-of, extraits, pépites, ni les rediffusions du week-end).
-- **Suivi de lecture continu** : la position est écrite sur le téléphone toutes les 2 secondes, ainsi qu'à chaque pause, coupure réseau ou fermeture.
+- **Suivi de lecture continu** : la position est écrite sur le téléphone toutes les 7 secondes, ainsi qu'à chaque pause, coupure réseau ou fermeture.
   Même après un plantage, un arrêt forcé ou une batterie vide, l'appli reprend sur l'émission en cours, 3 secondes avant l'endroit où tu t'étais arrêté.
 - Quand une émission est finie (ou arrêtée dans sa dernière minute), l'appli passe à la **suivante** dans l'ordre de diffusion.
 - **Cache glissant** autour de l'émission en cours (n) : n, les **3 suivantes** (n+1 à n+3) et la **précédente** (n-1) restent sur le téléphone.
   Dès que tu passes à l'émission suivante, la n-2 est supprimée et une nouvelle émission est téléchargée.
-  Cela occupe environ 500 Mo (5 émissions de 1 h 40).
+  Cela occupe environ 500 Mo (5 émissions d'environ 100 Mo).
+- **Pas d'historique** : les émissions n-2 et plus anciennes disparaissent de la liste, avec leur position d'écoute.
+- **En cas de retard** : le flux ne garde qu'environ 9 intégrales (2 semaines). Toute émission non écoutée qui va bientôt en sortir est téléchargée, même au-delà de n+3, et reste sur le téléphone après sa disparition du flux.
 - Téléchargements **en Wi-Fi uniquement**, vérifiés toutes les 2 heures et à chaque changement d'émission.
   Le bouton « Actualiser » force la mise à jour et le téléchargement, même en 4G/5G.
 - Si l'émission n'est pas encore téléchargée, elle est lue en direct depuis internet.
-- **Lecture automatique à l'ouverture** : « OK Google, ouvre Grosses Têtes » relance l'émission.
+- **Jamais de lecture automatique** : à l'ouverture (« OK Google, ouvre Grosses Têtes »), l'émission en cours est prête à la bonne seconde, en pause. Le bouton ▶ lance la lecture.
+- **Écran allumé 5 minutes** quand l'appli est ouverte (le délai repart à chaque appui sur l'écran).
 - Contrôles dans la notification, sur l'écran verrouillé, au casque Bluetooth et dans la voiture ; pause automatique si le casque est débranché.
 - Boutons −30 s / +30 s.
 
