@@ -24,6 +24,7 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
     private fun refresh(): Result {
         val store = Store(applicationContext)
         return try {
+            store.setDownloading(null, 0) // efface un éventuel téléchargement interrompu
             store.status = "Mise à jour de la liste…"
             val fresh = Feed.fetch()
             if (fresh.isNotEmpty()) {
@@ -35,11 +36,9 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                     fresh.none { it.guid == old.guid } &&
                         (old.guid == cur || store.isDownloaded(old.guid))
                 }
-                val floor = store.floorMs
-                store.saveEpisodes(
-                    (fresh + keptOld).filter { it.pubDateMs >= floor }
-                        .sortedByDescending { it.pubDateMs }
-                )
+                // Toutes les intégrales du flux sont gardées pour le menu de choix ;
+                // « Mes émissions » n'affiche que celles à partir de n-1.
+                store.saveEpisodes((fresh + keptOld).sortedByDescending { it.pubDateMs })
                 store.pruneHistory() // rien avant n-1
             }
 
@@ -63,13 +62,16 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                         store.download(ep) { pct ->
                             if (pct >= last + 5) {
                                 last = pct
-                                store.status = "Téléchargement : ${ep.shortTitle()} ($pct %)"
+                                store.setDownloading(ep.guid, pct)
+                                store.status = "Téléchargement : ${ep.displayTitle()} ($pct %)"
                             }
                         }
                     } catch (e: Exception) {
-                        failed += ep.shortTitle()
+                        store.setDownloading(null, 0)
+                        failed += ep.displayTitle()
                         continue // un échec ne bloque pas les autres émissions
                     }
+                    store.setDownloading(null, 0)
                     store.notifyFilesChanged()
                 }
                 store.cleanup()

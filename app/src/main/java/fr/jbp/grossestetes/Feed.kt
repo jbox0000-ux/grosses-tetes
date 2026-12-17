@@ -62,6 +62,7 @@ object Feed {
         var pub = ""
         var url = ""
         var dur = ""
+        var size = 0L
 
         var event = p.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -69,19 +70,22 @@ object Feed {
                 when (p.name) {
                     "item" -> {
                         inItem = true
-                        title = ""; guid = ""; pub = ""; url = ""; dur = ""
+                        title = ""; guid = ""; pub = ""; url = ""; dur = ""; size = 0L
                     }
                     "title" -> if (inItem) title = p.nextText().trim()
                     "guid" -> if (inItem) guid = p.nextText().trim()
                     "pubDate" -> if (inItem) pub = p.nextText().trim()
                     "itunes:duration" -> if (inItem) dur = p.nextText().trim()
-                    "enclosure" -> if (inItem) url = p.getAttributeValue(null, "url") ?: ""
+                    "enclosure" -> if (inItem) {
+                        url = p.getAttributeValue(null, "url") ?: ""
+                        size = p.getAttributeValue(null, "length")?.toLongOrNull() ?: 0L
+                    }
                 }
             } else if (event == XmlPullParser.END_TAG && p.name == "item") {
                 inItem = false
                 val date = parseDate(pub)
                 if (url.isNotEmpty() && date > 0) {
-                    out += Episode(guid.ifEmpty { url }, title, date, url, parseDuration(dur))
+                    out += Episode(guid.ifEmpty { url }, title, date, url, parseDuration(dur), size)
                 }
             }
             event = p.next()

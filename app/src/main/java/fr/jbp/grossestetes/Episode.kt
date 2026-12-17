@@ -10,7 +10,11 @@ data class Episode(
     val pubDateMs: Long,
     val url: String,
     val durationMs: Long,
+    val sizeBytes: Long = 0L,
 ) {
+    /** "Vendredi 27 novembre 2026" -> "Vendredi 27 novembre" (affichage) */
+    fun displayTitle(): String = shortTitle().replace(Regex("\\s+\\d{4}$"), "")
+
     /** "L'INTÉGRALE - Émission du vendredi 27 novembre 2026" -> "Vendredi 27 novembre 2026" */
     fun shortTitle(): String {
         val match = Regex("(?i)mission du\\s+(.+)$").find(title)
@@ -24,6 +28,7 @@ data class Episode(
         .put("pub", pubDateMs)
         .put("url", url)
         .put("dur", durationMs)
+        .put("size", sizeBytes)
 
     companion object {
         fun fromJson(o: JSONObject) = Episode(
@@ -32,6 +37,7 @@ data class Episode(
             pubDateMs = o.getLong("pub"),
             url = o.getString("url"),
             durationMs = o.optLong("dur", 0L),
+            sizeBytes = o.optLong("size", 0L),
         )
     }
 }

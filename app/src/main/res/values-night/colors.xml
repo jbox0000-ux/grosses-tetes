@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#120C0D</color>
+    <color name="ink">#F3ECED</color>
+    <color name="soft">#A99C9E</color>
+    <color name="line">#2A1D20</color>
+    <color name="tint">#2A1418</color>
+    <color name="ok">#5FD49A</color>
+</resources>

@@ -114,7 +114,7 @@ class PlaybackService : MediaSessionService() {
         .setUri(store.uriFor(ep))
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(ep.shortTitle())
+                .setTitle(ep.displayTitle())
                 .setArtist(getString(R.string.show_name))
                 .build()
         )

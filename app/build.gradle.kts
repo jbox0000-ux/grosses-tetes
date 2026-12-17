@@ -11,8 +11,8 @@ android {
         applicationId = "fr.jbp.grossestetes"
         minSdk = 26          // Android 8.0 et plus
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3"
+        versionCode = 4
+        versionName = "0.4"
     }
 
     // Signature fixe : chaque nouvelle version s'installe par-dessus la précédente

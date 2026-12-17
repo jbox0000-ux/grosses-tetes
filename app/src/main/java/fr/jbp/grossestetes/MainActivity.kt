@@ -1,18 +1,25 @@
 package fr.jbp.grossestetes
 
 import android.app.Activity
+import android.app.Dialog
 import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.BaseAdapter
-import android.widget.Button
 import android.view.WindowManager
-import android.widget.ListView
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -31,12 +38,19 @@ import com.google.common.util.concurrent.ListenableFuture
 class MainActivity : Activity() {
 
     private lateinit var store: Store
-    private lateinit var nowTitle: TextView
-    private lateinit var timeText: TextView
+    private lateinit var label: TextView
+    private lateinit var title: TextView
+    private lateinit var meta: TextView
+    private lateinit var wave: WaveformView
     private lateinit var seek: SeekBar
-    private lateinit var btnPlay: Button
+    private lateinit var tPos: TextView
+    private lateinit var tDur: TextView
+    private lateinit var btnPlay: ImageButton
+    private lateinit var where: TextView
     private lateinit var statusText: TextView
-    private lateinit var adapter: EpisodeAdapter
+    private lateinit var netText: TextView
+    private lateinit var rows: LinearLayout
+    private lateinit var cacheText: TextView
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -45,8 +59,10 @@ class MainActivity : Activity() {
     private var loadAfterRefresh = false
     private var dragging = false
     private var tick = 0
+    private var lastPlaying = false
 
-    // Écran allumé pendant 5 minutes après l'ouverture ou le dernier appui.
+    // ---------- Écran allumé 5 minutes après l'ouverture ou le dernier appui ----------
+
     private val screenOff = Runnable {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -62,28 +78,40 @@ class MainActivity : Activity() {
         keepScreenOn()
     }
 
+    // ---------- Cycle de vie ----------
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         store = Store(this)
 
-        nowTitle = findViewById(R.id.nowTitle)
-        timeText = findViewById(R.id.time)
+        label = findViewById(R.id.label)
+        title = findViewById(R.id.title)
+        meta = findViewById(R.id.meta)
+        wave = findViewById(R.id.wave)
         seek = findViewById(R.id.seek)
+        tPos = findViewById(R.id.tPos)
+        tDur = findViewById(R.id.tDur)
         btnPlay = findViewById(R.id.btnPlay)
+        where = findViewById(R.id.where)
         statusText = findViewById(R.id.status)
+        netText = findViewById(R.id.net)
+        rows = findViewById(R.id.rows)
+        cacheText = findViewById(R.id.cacheText)
 
-        findViewById<Button>(R.id.btnBack).setOnClickListener { controller?.seekBack() }
-        findViewById<Button>(R.id.btnFwd).setOnClickListener { controller?.seekForward() }
+        findViewById<View>(R.id.btnBack).setOnClickListener { controller?.seekBack() }
+        findViewById<View>(R.id.btnFwd).setOnClickListener { controller?.seekForward() }
         btnPlay.setOnClickListener { togglePlay() }
-        findViewById<Button>(R.id.btnRefresh).setOnClickListener {
+        findViewById<View>(R.id.btnRefresh).setOnClickListener {
             statusText.setText(R.string.refresh_requested)
             App.refreshNow(this, force = true)
         }
+        findViewById<View>(R.id.btnMenu).setOnClickListener { showPicker() }
+        findViewById<View>(R.id.btnPick).setOnClickListener { showPicker() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) timeText.text = "${formatClock(progress * 1000L)} / ${formatClock(sb.max * 1000L)}"
+                if (fromUser) tPos.text = formatClock(progress * 1000L)
             }
             override fun onStartTrackingTouch(sb: SeekBar) { dragging = true }
             override fun onStopTrackingTouch(sb: SeekBar) {
@@ -91,11 +119,6 @@ class MainActivity : Activity() {
                 controller?.seekTo(sb.progress * 1000L)
             }
         })
-
-        adapter = EpisodeAdapter()
-        val list = findViewById<ListView>(R.id.list)
-        list.adapter = adapter
-        list.setOnItemClickListener { _, _, position, _ -> onEpisodeClicked(adapter.items[position]) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -105,11 +128,11 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-
         keepScreenOn()
         store.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
         refreshList()
         statusText.text = store.status
+        updateNet()
 
         if (System.currentTimeMillis() - store.lastRefresh > 2 * 3_600_000L) {
             App.refreshNow(this, force = false)
@@ -152,8 +175,7 @@ class MainActivity : Activity() {
         val c = controller ?: return
         if (c.currentMediaItem != null && c.playbackState != Player.STATE_ENDED) return
         if (store.episodes().isEmpty()) {
-            // Premier lancement : on attend la liste.
-            loadAfterRefresh = true
+            loadAfterRefresh = true // premier lancement : on attend la liste
             App.refreshNow(this, force = false)
             return
         }
@@ -187,7 +209,7 @@ class MainActivity : Activity() {
             .setMediaId(ep.guid)
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle(ep.shortTitle())
+                    .setTitle(ep.displayTitle())
                     .setArtist(getString(R.string.show_name))
                     .build()
             )
@@ -224,11 +246,87 @@ class MainActivity : Activity() {
         c.playWhenReady &&
             (c.playbackState == Player.STATE_READY || c.playbackState == Player.STATE_BUFFERING)
 
+    // ---------- Menu « Choisir l'émission en cours » ----------
+
+    private fun showPicker() {
+        val all = store.episodes() // toutes les intégrales disponibles, la plus récente en premier
+        if (all.isEmpty()) {
+            Toast.makeText(this, R.string.no_episode, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val dialog = Dialog(this)
+        val view = layoutInflater.inflate(R.layout.sheet_picker, null)
+        view.findViewById<TextView>(R.id.sheetSub).text =
+            "Toutes les intégrales disponibles : ${all.size}."
+        val opts = view.findViewById<LinearLayout>(R.id.opts)
+        val currentId = currentId()
+        for (ep in all) {
+            val row = layoutInflater.inflate(R.layout.item_option, opts, false)
+            val pos = store.position(ep.guid)
+            val state = when {
+                store.isDone(ep) -> "Écoutée"
+                pos > 0 -> "Arrêtée à ${formatHuman(pos)}"
+                else -> "Pas encore écoutée"
+            }
+            row.findViewById<TextView>(R.id.title).text = ep.displayTitle()
+            row.findViewById<TextView>(R.id.sub).text = "${formatHuman(ep.durationMs)} · $state"
+            row.findViewById<ImageView>(R.id.dot).setImageResource(
+                if (ep.guid == currentId) R.drawable.radio_on else R.drawable.radio_off
+            )
+            row.setOnClickListener {
+                dialog.dismiss()
+                chooseCurrent(ep)
+            }
+            opts.addView(row)
+        }
+        dialog.setContentView(view)
+        dialog.window?.let { w ->
+            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            w.setGravity(Gravity.BOTTOM)
+            w.attributes = w.attributes.apply { windowAnimations = android.R.style.Animation_InputMethod }
+        }
+        // Hauteur limitée à 78 % de l'écran ; la liste défile au-delà.
+        val maxH = (resources.displayMetrics.heightPixels * 0.78f).toInt()
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(resources.displayMetrics.widthPixels, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        if (view.measuredHeight > maxH) {
+            val scroll = view.findViewById<View>(R.id.optsScroll)
+            scroll.layoutParams = scroll.layoutParams.apply {
+                height = maxH - (view.measuredHeight - scroll.measuredHeight)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun chooseCurrent(ep: Episode) {
+        if (ep.guid == currentId()) return
+        // On garde la position de l'émission qu'on quitte avant de changer.
+        controller?.let { c ->
+            c.currentMediaItem?.mediaId?.let { oldId ->
+                if (oldId.isNotEmpty() && c.playbackState != Player.STATE_ENDED) {
+                    store.savePosition(oldId, c.currentPosition)
+                }
+            }
+        }
+        store.chooseCurrent(ep.guid)
+        if (controller != null) prepareEpisode(ep, play = false) else refreshList()
+        App.refreshNow(this, force = false) // le cache se recale autour d'elle
+        Toast.makeText(this, "${ep.displayTitle()} devient l'émission en cours", Toast.LENGTH_SHORT).show()
+    }
+
     // ---------- Affichage ----------
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             updatePlayerUi()
+            val playing = isActuallyPlaying(player)
+            if (playing != lastPlaying) {
+                lastPlaying = playing
+                refreshList()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -238,7 +336,7 @@ class MainActivity : Activity() {
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            Store.KEY_EPISODES, Store.KEY_FILES -> {
+            Store.KEY_EPISODES, Store.KEY_FILES, Store.KEY_DL -> {
                 refreshList()
                 if (loadAfterRefresh && store.episodes().isNotEmpty()) {
                     loadAfterRefresh = false
@@ -252,68 +350,157 @@ class MainActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             updatePlayerUi()
-            if (++tick % 5 == 0) adapter.notifyDataSetChanged()
+            if (++tick % 5 == 0) {
+                refreshList()
+                updateNet()
+            }
             handler.postDelayed(this, 1_000)
         }
     }
 
-    private fun refreshList() {
-        adapter.items = store.episodes()
-        adapter.notifyDataSetChanged()
-        updatePlayerUi()
+    private fun currentId(): String? = controller?.currentMediaItem?.mediaId ?: store.currentGuid
+
+    private fun updateNet() {
+        val cm: ConnectivityManager? = getSystemService(ConnectivityManager::class.java)
+        netText.text = if (cm == null || cm.activeNetwork == null) "Hors ligne"
+        else if (cm.isActiveNetworkMetered) "Données mobiles"
+        else "Wi-Fi"
     }
 
     private fun updatePlayerUi() {
         val c = controller
-        val loadedId = c?.currentMediaItem?.mediaId
-        val ep = loadedId?.let { store.episode(it) } ?: store.resumeTarget()
-        nowTitle.text = ep?.shortTitle() ?: getString(R.string.no_episode)
+        val loaded = c?.currentMediaItem?.mediaId?.let { store.episode(it) }
+        val ep = loaded ?: store.resumeTarget()
+        val playing = c != null && isActuallyPlaying(c)
 
-        if (c == null || c.currentMediaItem == null) {
-            setTimes(ep?.let { store.position(it.guid) } ?: 0L, ep?.durationMs ?: 0L)
-            btnPlay.setText(R.string.play)
-            return
+        label.setText(if (playing) R.string.label_playing else R.string.label_paused)
+        title.text = ep?.displayTitle() ?: getString(R.string.no_episode)
+
+        val duration = when {
+            c != null && loaded != null && c.duration > 0 -> c.duration
+            else -> ep?.durationMs ?: 0L
         }
-        val duration = if (c.duration > 0) c.duration else ep?.durationMs ?: 0L
-        setTimes(c.currentPosition, duration)
-        btnPlay.setText(if (isActuallyPlaying(c)) R.string.pause else R.string.play)
-    }
+        val position = if (c != null && loaded != null) c.currentPosition
+        else ep?.let { store.position(it.guid) } ?: 0L
 
-    private fun setTimes(position: Long, duration: Long) {
+        val mb = when {
+            ep == null -> 0L
+            store.isDownloaded(ep.guid) -> store.file(ep.guid).length() / 1_000_000
+            else -> ep.sizeBytes / 1_000_000
+        }
+        meta.text = if (ep == null) "" else
+            "L'intégrale · ${formatHuman(duration)}" + (if (mb > 0) " · $mb Mo" else "")
+
         seek.max = (duration / 1000).toInt().coerceAtLeast(1)
         if (!dragging) {
             seek.progress = (position / 1000).toInt()
-            timeText.text = "${formatClock(position)} / ${formatClock(duration)}"
+            tPos.text = formatClock(position)
         }
+        tDur.text = formatClock(duration)
+        wave.progress = if (duration > 0) position.toFloat() / duration else 0f
+
+        btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        btnPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+
+        where.text = if (ep == null) "" else
+            (if (store.isDownloaded(ep.guid)) "Sur le téléphone" else "En ligne") +
+                " · position sauvée toutes les 7 s"
     }
 
-    private fun describe(ep: Episode): String {
+    private fun refreshList() {
+        val chrono = store.episodes().sortedBy { it.pubDateMs }
+        val curId = currentId()
+        val ci = chrono.indexOfFirst { it.guid == curId }
+        val dl = store.downloading()
+        val c = controller
+        val playing = c != null && isActuallyPlaying(c)
+
+        rows.removeAllViews()
+        for (ep in store.visibleEpisodes()) {
+            val v = layoutInflater.inflate(R.layout.item_episode, rows, false)
+            val isCur = ep.guid == curId
+
+            v.findViewById<TextView>(R.id.title).text = ep.displayTitle()
+            v.findViewById<View>(R.id.bars).visibility = if (isCur && playing) View.VISIBLE else View.GONE
+
+            // Étiquette : en cours, n-1, n+1, n+2, n+3
+            val chip = v.findViewById<TextView>(R.id.chip)
+            val k = if (ci >= 0) chrono.indexOf(ep) - ci else Int.MIN_VALUE
+            val role = when {
+                k == 0 -> "en cours"
+                k == -1 -> "n-1"
+                k in 1..3 -> "n+$k"
+                else -> null
+            }
+            if (role == null) {
+                chip.visibility = View.GONE
+            } else {
+                chip.visibility = View.VISIBLE
+                chip.text = role
+                if (k == 0) {
+                    chip.setBackgroundResource(R.drawable.chip_filled)
+                    chip.setTextColor(Color.WHITE)
+                } else {
+                    chip.setBackgroundResource(R.drawable.chip_outline)
+                    chip.setTextColor(getColor(R.color.ink))
+                }
+            }
+
+            v.findViewById<TextView>(R.id.sub).text = describe(ep, isCur, playing)
+
+            // État du fichier : téléchargement, sur le téléphone, en ligne
+            val icon = v.findViewById<ImageView>(R.id.stIcon)
+            val text = v.findViewById<TextView>(R.id.stText)
+            val prog = v.findViewById<ProgressBar>(R.id.stProg)
+            val color: Int
+            when {
+                dl != null && dl.first == ep.guid -> {
+                    icon.setImageResource(R.drawable.ic_download)
+                    text.text = "${dl.second} %"
+                    prog.visibility = View.VISIBLE
+                    prog.progress = dl.second
+                    color = getColor(R.color.soft)
+                }
+                store.isDownloaded(ep.guid) -> {
+                    icon.setImageResource(R.drawable.ic_phone_check)
+                    text.text = "Sur le\ntéléphone"
+                    prog.visibility = View.GONE
+                    color = getColor(R.color.ok)
+                }
+                else -> {
+                    icon.setImageResource(R.drawable.ic_cloud)
+                    text.text = "En ligne"
+                    prog.visibility = View.GONE
+                    color = getColor(R.color.soft)
+                }
+            }
+            icon.imageTintList = ColorStateList.valueOf(color)
+            text.setTextColor(color)
+
+            if (isCur) v.setBackgroundColor(getColor(R.color.tint))
+            v.setOnClickListener { onEpisodeClicked(ep) }
+            rows.addView(v)
+        }
+
+        val n = store.fileCount()
+        cacheText.text = "Sur le téléphone : $n émissions · ${store.cacheMb()} Mo " +
+            "(la précédente, celle en cours et les 3 suivantes)"
+        updatePlayerUi()
+    }
+
+    private fun describe(ep: Episode, isCur: Boolean, playing: Boolean): String {
+        val c = controller
+        if (isCur) {
+            val pos = if (c != null && c.currentMediaItem?.mediaId == ep.guid) c.currentPosition
+            else store.position(ep.guid)
+            val verb = if (playing) "En écoute" else "Arrêtée"
+            return "$verb à ${formatClock(pos)} sur ${formatHuman(ep.durationMs)}"
+        }
         val pos = store.position(ep.guid)
-        val listening = when {
+        return when {
             store.isDone(ep) -> "Écoutée"
             pos > 0 -> "Arrêtée à ${formatHuman(pos)} sur ${formatHuman(ep.durationMs)}"
             else -> "Pas encore écoutée · ${formatHuman(ep.durationMs)}"
-        }
-        val where = if (store.isDownloaded(ep.guid)) "sur le téléphone" else "en ligne"
-        return "$listening · $where"
-    }
-
-    private inner class EpisodeAdapter : BaseAdapter() {
-        var items: List<Episode> = emptyList()
-
-        override fun getCount(): Int = items.size
-        override fun getItem(position: Int): Any = items[position]
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val v = convertView
-                ?: layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false)
-            val ep = items[position]
-            val currentId = controller?.currentMediaItem?.mediaId ?: store.currentGuid
-            val marker = if (ep.guid == currentId) "▶ " else ""
-            v.findViewById<TextView>(android.R.id.text1).text = marker + ep.shortTitle()
-            v.findViewById<TextView>(android.R.id.text2).text = describe(ep)
-            return v
         }
     }
 

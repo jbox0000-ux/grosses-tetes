@@ -152,8 +152,9 @@ class Store(context: Context) {
     val floorMs: Long get() = positions.getLong(KEY_FLOOR, 0L)
 
     /**
-     * Pas d'historique avant n-1 : retire de la liste les émissions n-2 et antérieures,
-     * oublie leur position d'écoute et supprime leurs fichiers.
+     * Pas d'historique avant n-1 : les émissions n-2 et antérieures n'apparaissent plus
+     * dans « Mes émissions », leur position d'écoute est oubliée et leur fichier supprimé.
+     * Elles restent proposées dans le menu « Choisir l'émission en cours ».
      */
     fun pruneHistory() {
         val chrono = episodes().sortedBy { it.pubDateMs }
@@ -161,13 +162,52 @@ class Store(context: Context) {
         val i = chrono.indexOfFirst { it.guid == a.guid }
         if (i < 0) return
         val floor = maxOf(floorMs, chrono[maxOf(i - 1, 0)].pubDateMs)
-        val (keep, drop) = chrono.partition { it.pubDateMs >= floor }
-        val edit = positions.edit().putLong(KEY_FLOOR, floor)
-        drop.forEach { edit.remove("pos_${it.guid}").remove("done_${it.guid}") }
-        edit.commit()
-        if (drop.isNotEmpty()) saveEpisodes(keep.sortedByDescending { it.pubDateMs })
+        forgetBefore(floor)
         cleanup()
     }
+
+    private fun forgetBefore(floor: Long) {
+        val edit = positions.edit().putLong(KEY_FLOOR, floor)
+        episodes().filter { it.pubDateMs < floor }
+            .forEach { edit.remove("pos_${it.guid}").remove("done_${it.guid}") }
+        edit.commit()
+    }
+
+    /** « Mes émissions » : de n-1 à la plus récente (la plus récente en premier). */
+    fun visibleEpisodes(): List<Episode> = episodes().filter { it.pubDateMs >= floorMs }
+
+    /**
+     * Choix manuel de l'émission en cours (menu), sans limite de date.
+     * La liste se recale : elle commence à l'émission qui la précède (n-1).
+     */
+    fun chooseCurrent(guid: String) {
+        val chrono = episodes().sortedBy { it.pubDateMs }
+        val i = chrono.indexOfFirst { it.guid == guid }
+        if (i < 0) return
+        if (isFinished(guid)) setFinished(guid, false)
+        currentGuid = guid
+        forgetBefore(chrono[maxOf(i - 1, 0)].pubDateMs)
+    }
+
+    // ---------- Téléchargement en cours (pour l'affichage) ----------
+
+    fun setDownloading(guid: String?, pct: Int) {
+        prefs.edit().putString(KEY_DL, if (guid == null) "" else "$guid|$pct").apply()
+    }
+
+    /** (guid, pourcentage) de l'émission en cours de téléchargement, ou null. */
+    fun downloading(): Pair<String, Int>? {
+        val raw = prefs.getString(KEY_DL, "") ?: ""
+        val cut = raw.lastIndexOf('|')
+        if (cut <= 0) return null
+        return raw.substring(0, cut) to (raw.substring(cut + 1).toIntOrNull() ?: 0)
+    }
+
+    /** Place occupée par les émissions téléchargées, en Mo. */
+    fun cacheMb(): Long = (dir.listFiles()?.filter { it.name.endsWith(".mp3") }
+        ?.sumOf { it.length() } ?: 0L) / 1_000_000
+
+    fun fileCount(): Int = dir.listFiles()?.count { it.name.endsWith(".mp3") } ?: 0
 
     /** Supprime tout ce qui n'est pas dans le cache glissant (n-2 et avant, au-delà de n+3). */
     fun cleanup() {
@@ -224,6 +264,7 @@ class Store(context: Context) {
         const val KEY_AT_RISK = "at_risk"
         const val KEY_FEED_GUIDS = "feed_guids"
         const val KEY_FLOOR = "floor"
+        const val KEY_DL = "downloading"
 
         /** Nombre d'émissions les plus anciennes du flux considérées « sur le départ ». */
         const val AT_RISK = 3

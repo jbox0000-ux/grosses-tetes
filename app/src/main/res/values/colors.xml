@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="red">#C8102E</color>
+    <color name="red2">#8A0B20</color>
+    <color name="app_bg">#FFFFFF</color>
+    <color name="ink">#1A1012</color>
+    <color name="soft">#6E6264</color>
+    <color name="line">#EFE4E5</color>
+    <color name="tint">#FDEEF0</color>
+    <color name="ok">#0F7A4A</color>
+    <color name="ic_launcher_background">#C8102E</color>
+</resources>

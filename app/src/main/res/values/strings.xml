@@ -2,16 +2,18 @@
 <resources>
     <!-- Nom de l'appli sous l'icône, et celui à dire : « OK Google, ouvre … » -->
     <string name="app_name">Grosses Têtes</string>
-
     <string name="show_name">Les Grosses Têtes</string>
-    <string name="now_playing">À écouter</string>
-    <string name="play">▶ Lecture</string>
-    <string name="pause">⏸ Pause</string>
-    <string name="back">−30 s</string>
-    <string name="fwd">+30 s</string>
+    <string name="label_paused">Émission en cours · en pause</string>
+    <string name="label_playing">Émission en cours · lecture</string>
+    <string name="play">Lecture</string>
+    <string name="pause">Pause</string>
+    <string name="back">Reculer de 30 secondes</string>
+    <string name="fwd">Avancer de 30 secondes</string>
+    <string name="thirty">30</string>
     <string name="refresh">Actualiser</string>
     <string name="refresh_requested">Mise à jour demandée…</string>
-    <string name="list_title">Intégrales de la semaine</string>
+    <string name="pick">Choisir l\'émission en cours</string>
+    <string name="my_episodes">Mes émissions</string>
     <string name="no_episode">Aucune émission pour l\'instant</string>
     <string name="nothing_new">Pas de nouvelle émission depuis la dernière écoutée</string>
     <string name="play_error">Erreur de lecture : %1$s</string>
