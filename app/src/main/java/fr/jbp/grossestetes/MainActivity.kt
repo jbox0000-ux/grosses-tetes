@@ -8,18 +8,20 @@ import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.net.ConnectivityManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.LinearInterpolator
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -33,22 +35,33 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @OptIn(UnstableApi::class)
 class MainActivity : Activity() {
 
     private lateinit var store: Store
-    private lateinit var label: TextView
     private lateinit var title: TextView
     private lateinit var meta: TextView
+    private lateinit var guests: TextView
     private lateinit var seek: SeekBar
     private lateinit var tPos: TextView
     private lateinit var tDur: TextView
     private lateinit var btnPlay: ImageButton
+    private lateinit var btnSleep: ImageButton
+    private var sleepBgDefault: Drawable? = null
+    private lateinit var sleepLine: TextView
     private lateinit var statusText: TextView
     private lateinit var netText: TextView
     private lateinit var rows: LinearLayout
     private lateinit var cacheText: TextView
+    private lateinit var nextBar: View
+    private lateinit var nextText: TextView
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -56,6 +69,8 @@ class MainActivity : Activity() {
 
     private var loadAfterRefresh = false
     private var dragging = false
+    private var holding = false
+    private var listDirty = false
     private var tick = 0
     private var lastPlaying = false
 
@@ -83,17 +98,22 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         store = Store(this)
 
-        label = findViewById(R.id.label)
         title = findViewById(R.id.title)
         meta = findViewById(R.id.meta)
+        guests = findViewById(R.id.guests)
         seek = findViewById(R.id.seek)
         tPos = findViewById(R.id.tPos)
         tDur = findViewById(R.id.tDur)
         btnPlay = findViewById(R.id.btnPlay)
+        btnSleep = findViewById(R.id.btnSleep)
+        sleepBgDefault = btnSleep.background
+        sleepLine = findViewById(R.id.sleepLine)
         statusText = findViewById(R.id.status)
         netText = findViewById(R.id.net)
         rows = findViewById(R.id.rows)
         cacheText = findViewById(R.id.cacheText)
+        nextBar = findViewById(R.id.nextBar)
+        nextText = findViewById(R.id.nextText)
 
         findViewById<View>(R.id.btnBack).setOnClickListener { controller?.seekBack() }
         findViewById<View>(R.id.btnFwd).setOnClickListener { controller?.seekForward() }
@@ -103,6 +123,8 @@ class MainActivity : Activity() {
             App.refreshNow(this, force = true)
         }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showPicker() }
+        btnSleep.setOnClickListener { showSleep() }
+        findViewById<View>(R.id.nextCancel).setOnClickListener { cancelChain() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
@@ -128,6 +150,7 @@ class MainActivity : Activity() {
         refreshList()
         statusText.text = store.status
         updateNet()
+        updateSleepUi()
 
         if (System.currentTimeMillis() - store.lastRefresh > 2 * 3_600_000L) {
             App.refreshNow(this, force = false)
@@ -186,16 +209,15 @@ class MainActivity : Activity() {
 
     private fun prepareEpisode(ep: Episode, play: Boolean) {
         val c = controller ?: return
-        // On mémorise la position de l'émission qu'on quitte.
+        // On mémorise la position de l'émission qu'on quitte (si elle n'est pas finie).
         c.currentMediaItem?.mediaId?.let { oldId ->
-            if (oldId.isNotEmpty() && oldId != ep.guid && c.playbackState != Player.STATE_ENDED) {
+            if (oldId != ep.guid && store.episode(oldId) != null && !store.isFinished(oldId) &&
+                c.playbackState != Player.STATE_ENDED
+            ) {
                 store.savePosition(oldId, c.currentPosition)
             }
         }
-        if (store.isDone(ep)) {
-            store.setFinished(ep.guid, false)
-            store.savePosition(ep.guid, 0L)
-        }
+        if (store.isDone(ep)) store.markDone(ep.guid, false)
         store.currentGuid = ep.guid
         // Reprise avec 3 secondes de recul pour ne pas perdre le début de la phrase.
         val saved = store.position(ep.guid)
@@ -241,39 +263,85 @@ class MainActivity : Activity() {
         c.playWhenReady &&
             (c.playbackState == Player.STATE_READY || c.playbackState == Player.STATE_BUFFERING)
 
-    // ---------- Menu « Choisir l'émission en cours » ----------
+    /** Le lecteur est dans les 10 s de silence entre deux émissions. */
+    private fun inChainPause(c: Player): Boolean {
+        val id = c.currentMediaItem?.mediaId ?: return false
+        return store.episode(id) == null && c.hasNextMediaItem()
+    }
 
-    private fun showPicker() {
-        val all = store.episodes() // toutes les intégrales disponibles, la plus récente en premier
-        if (all.isEmpty()) {
-            Toast.makeText(this, R.string.no_episode, Toast.LENGTH_SHORT).show()
+    /** Bouton « Annuler » du bandeau : la suivante attend en pause. */
+    private fun cancelChain() {
+        val c = controller ?: return
+        c.pause()
+        if (inChainPause(c)) c.seekToNextMediaItem()
+        nextBar.visibility = View.GONE
+        Toast.makeText(this, "Enchaînement annulé : la suivante est prête, touche ▶", Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------- Appui long de 5 s : marquer comme écoutée ----------
+
+    private fun markDone(ep: Episode) {
+        if (store.isDone(ep)) {
+            store.markDone(ep.guid, false)
+            Toast.makeText(this, "${ep.displayTitle()} : marquée non écoutée", Toast.LENGTH_SHORT).show()
+            refreshList()
             return
         }
+        val isCurrent = ep.guid == currentId()
+        if (isCurrent) controller?.pause()
+        store.markDone(ep.guid, true)
+        if (isCurrent) {
+            // L'émission en cours est finie : la suivante devient l'émission en cours, en pause.
+            store.nextAfter(ep)?.let { prepareEpisode(it, play = false) }
+        }
+        App.refreshNow(this, force = false) // le cache glisse
+        Toast.makeText(this, "${ep.displayTitle()} : marquée comme écoutée", Toast.LENGTH_SHORT).show()
+        refreshList()
+    }
+
+    private fun attachTouch(row: View, ep: Episode) {
+        val hold = row.findViewById<View>(R.id.hold)
+        var fired = false
+        val action = Runnable {
+            fired = true
+            holding = false
+            hold.animate().cancel()
+            hold.scaleX = 0f
+            markDone(ep)
+        }
+        row.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    fired = false
+                    holding = true
+                    hold.scaleX = 0f
+                    hold.animate().scaleX(1f).setDuration(LONG_PRESS_MS)
+                        .setInterpolator(LinearInterpolator()).start()
+                    handler.postDelayed(action, LONG_PRESS_MS)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(action)
+                    hold.animate().cancel()
+                    hold.scaleX = 0f
+                    holding = false
+                    if (listDirty) handler.post { refreshList() }
+                }
+            }
+            false // laisse passer le clic normal
+        }
+        row.setOnClickListener {
+            if (fired) fired = false else onEpisodeClicked(ep)
+        }
+    }
+
+    // ---------- Feuilles du bas : menu des émissions et minuteur ----------
+
+    private fun openSheet(title: String, sub: String, fill: (LinearLayout, Dialog) -> Unit) {
         val dialog = Dialog(this)
         val view = layoutInflater.inflate(R.layout.sheet_picker, null)
-        view.findViewById<TextView>(R.id.sheetSub).text =
-            "Toutes les intégrales disponibles : ${all.size}."
-        val opts = view.findViewById<LinearLayout>(R.id.opts)
-        val currentId = currentId()
-        for (ep in all) {
-            val row = layoutInflater.inflate(R.layout.item_option, opts, false)
-            val pos = store.position(ep.guid)
-            val state = when {
-                store.isDone(ep) -> "Écoutée"
-                pos > 0 -> "Arrêtée à ${formatHuman(pos)}"
-                else -> "Pas encore écoutée"
-            }
-            row.findViewById<TextView>(R.id.title).text = ep.displayTitle()
-            row.findViewById<TextView>(R.id.sub).text = "${formatHuman(ep.durationMs)} · $state"
-            row.findViewById<ImageView>(R.id.dot).setImageResource(
-                if (ep.guid == currentId) R.drawable.radio_on else R.drawable.radio_off
-            )
-            row.setOnClickListener {
-                dialog.dismiss()
-                chooseCurrent(ep)
-            }
-            opts.addView(row)
-        }
+        view.findViewById<TextView>(R.id.sheetTitle).text = title
+        view.findViewById<TextView>(R.id.sheetSub).text = sub
+        fill(view.findViewById(R.id.opts), dialog)
         dialog.setContentView(view)
         dialog.window?.let { w ->
             w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -296,12 +364,54 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun addOption(
+        opts: LinearLayout, text: String, sub: String?, extra: String?, selected: Boolean, onPick: () -> Unit,
+    ) {
+        val row = layoutInflater.inflate(R.layout.item_option, opts, false)
+        row.findViewById<TextView>(R.id.title).text = text
+        row.findViewById<TextView>(R.id.sub).apply {
+            if (sub.isNullOrEmpty()) visibility = View.GONE else this.text = sub
+        }
+        row.findViewById<TextView>(R.id.guests).apply {
+            if (extra.isNullOrEmpty()) visibility = View.GONE else this.text = extra
+        }
+        row.findViewById<ImageView>(R.id.dot)
+            .setImageResource(if (selected) R.drawable.radio_on else R.drawable.radio_off)
+        row.setOnClickListener { onPick() }
+        opts.addView(row)
+    }
+
+    private fun showPicker() {
+        val all = store.episodes() // toutes les intégrales disponibles, la plus récente en premier
+        if (all.isEmpty()) {
+            Toast.makeText(this, R.string.no_episode, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentId = currentId()
+        openSheet(getString(R.string.pick), "Toutes les intégrales disponibles : ${all.size}.") { opts, dialog ->
+            for (ep in all) {
+                val pos = store.position(ep.guid)
+                val state = when {
+                    store.isDone(ep) -> "Écoutée"
+                    pos > 0 -> "Arrêtée à ${formatHuman(pos)}"
+                    else -> "Pas encore écoutée"
+                }
+                addOption(opts, ep.displayTitle(), "${formatHuman(ep.durationMs)} · $state", ep.guests,
+                    ep.guid == currentId) {
+                    dialog.dismiss()
+                    chooseCurrent(ep)
+                }
+            }
+        }
+    }
+
     private fun chooseCurrent(ep: Episode) {
         if (ep.guid == currentId()) return
-        // On garde la position de l'émission qu'on quitte avant de changer.
         controller?.let { c ->
             c.currentMediaItem?.mediaId?.let { oldId ->
-                if (oldId.isNotEmpty() && c.playbackState != Player.STATE_ENDED) {
+                if (store.episode(oldId) != null && !store.isFinished(oldId) &&
+                    c.playbackState != Player.STATE_ENDED
+                ) {
                     store.savePosition(oldId, c.currentPosition)
                 }
             }
@@ -312,13 +422,58 @@ class MainActivity : Activity() {
         Toast.makeText(this, "${ep.displayTitle()} devient l'émission en cours", Toast.LENGTH_SHORT).show()
     }
 
+    private fun showSleep() {
+        val eoe = store.sleepEndOfEpisode
+        val timed = store.sleepEnd > System.currentTimeMillis()
+        openSheet(getString(R.string.sleep), getString(R.string.sleep_sub)) { opts, dialog ->
+            addOption(opts, "Désactivé", null, null, !eoe && !timed) {
+                dialog.dismiss(); setSleep(0, false)
+            }
+            for (min in listOf(15, 30, 60)) {
+                addOption(opts, "$min minutes", null, null, false) {
+                    dialog.dismiss(); setSleep(min, false)
+                }
+            }
+            addOption(opts, "Fin de l'émission", null, null, eoe) {
+                dialog.dismiss(); setSleep(0, true)
+            }
+        }
+    }
+
+    private fun setSleep(minutes: Int, endOfEpisode: Boolean) {
+        store.sleepEnd = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        store.sleepEndOfEpisode = endOfEpisode
+        updateSleepUi()
+        val msg = sleepLabel() ?: "Minuteur désactivé"
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun sleepLabel(): String? {
+        if (store.sleepEndOfEpisode) return "Minuteur : arrêt à la fin de l'émission"
+        val left = store.sleepEnd - System.currentTimeMillis()
+        if (left <= 0) return null
+        return "Minuteur : arrêt dans ${(left + 59_999) / 60_000} min"
+    }
+
+    private fun updateSleepUi() {
+        val label = sleepLabel()
+        if (label == null) {
+            sleepLine.visibility = View.GONE
+            btnSleep.background = sleepBgDefault
+        } else {
+            sleepLine.visibility = View.VISIBLE
+            sleepLine.text = label
+            btnSleep.setBackgroundResource(R.drawable.sleep_on_bg)
+        }
+    }
+
     // ---------- Affichage ----------
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             updatePlayerUi()
             val playing = isActuallyPlaying(player)
-            if (playing != lastPlaying) {
+            if (playing != lastPlaying || events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 lastPlaying = playing
                 refreshList()
             }
@@ -339,12 +494,14 @@ class MainActivity : Activity() {
                 }
             }
             Store.KEY_STATUS -> statusText.text = store.status
+            Store.KEY_SLEEP_END, Store.KEY_SLEEP_EOE -> updateSleepUi()
         }
     }
 
     private val ticker = object : Runnable {
         override fun run() {
             updatePlayerUi()
+            updateSleepUi()
             if (++tick % 5 == 0) {
                 refreshList()
                 updateNet()
@@ -353,7 +510,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun currentId(): String? = controller?.currentMediaItem?.mediaId ?: store.currentGuid
+    /** L'émission en cours : celle du lecteur, ou pendant la pause de 10 s, celle qui suit. */
+    private fun currentId(): String? {
+        val id = controller?.currentMediaItem?.mediaId
+        if (id != null && store.episode(id) != null) return id
+        if (id != null) store.resumeTarget()?.let { return it.guid }
+        return store.currentGuid
+    }
 
     private fun updateNet() {
         val cm: ConnectivityManager? = getSystemService(ConnectivityManager::class.java)
@@ -368,7 +531,6 @@ class MainActivity : Activity() {
         val ep = loaded ?: store.resumeTarget()
         val playing = c != null && isActuallyPlaying(c)
 
-        label.setText(if (playing) R.string.label_playing else R.string.label_paused)
         title.text = ep?.displayTitle() ?: getString(R.string.no_episode)
 
         val duration = when {
@@ -385,6 +547,12 @@ class MainActivity : Activity() {
         }
         meta.text = if (ep == null) "" else
             "L'intégrale · ${formatHuman(duration)}" + (if (mb > 0) " · $mb Mo" else "")
+        if (ep == null || ep.guests.isEmpty()) {
+            guests.visibility = View.GONE
+        } else {
+            guests.visibility = View.VISIBLE
+            guests.text = ep.guests
+        }
 
         seek.max = (duration / 1000).toInt().coerceAtLeast(1)
         if (!dragging) {
@@ -395,23 +563,65 @@ class MainActivity : Activity() {
 
         btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         btnPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+
+        // Bandeau d'enchaînement pendant les 10 s de silence
+        if (c != null && playing && inChainPause(c)) {
+            val next = store.episode(c.getMediaItemAt(c.currentMediaItemIndex + 1).mediaId)
+            val left = ((c.duration.coerceAtLeast(0) - c.currentPosition + 999) / 1000).coerceAtLeast(1)
+            nextText.text = "${next?.displayTitle() ?: "Émission suivante"} dans $left s"
+            nextBar.visibility = View.VISIBLE
+        } else {
+            nextBar.visibility = View.GONE
+        }
     }
 
     private fun refreshList() {
+        if (holding) { listDirty = true; return } // pas de reconstruction pendant un appui long
+        listDirty = false
+
         val chrono = store.episodes().sortedBy { it.pubDateMs }
         val curId = currentId()
         val ci = chrono.indexOfFirst { it.guid == curId }
         val dl = store.downloading()
         val c = controller
-        val playing = c != null && isActuallyPlaying(c)
 
         rows.removeAllViews()
-        for (ep in store.visibleEpisodes()) {
+        var previousWeek: LocalDate? = null
+        for (ep in store.visibleEpisodes().sortedBy { it.pubDateMs }) {
+            // Séparation entre deux semaines
+            val week = weekStart(ep)
+            if (previousWeek != null && week != previousWeek) {
+                val sep = layoutInflater.inflate(R.layout.item_week, rows, false) as TextView
+                sep.text = "Semaine du ${week.format(WEEK_FMT)}"
+                rows.addView(sep)
+            }
+            previousWeek = week
+
             val v = layoutInflater.inflate(R.layout.item_episode, rows, false)
             val isCur = ep.guid == curId
 
+            // Pourcentage écouté (en direct pour l'émission chargée dans le lecteur)
+            val pct = if (c != null && c.currentMediaItem?.mediaId == ep.guid && ep.durationMs > 0 &&
+                !store.isDone(ep)
+            ) {
+                ((c.currentPosition * 100) / ep.durationMs).toInt().coerceIn(0, 99)
+            } else {
+                store.percent(ep)
+            }
+            v.findViewById<TextView>(R.id.pct).apply {
+                text = "$pct %"
+                setTextColor(
+                    getColor(
+                        when {
+                            pct >= 100 -> R.color.ok
+                            pct > 0 -> R.color.red
+                            else -> R.color.soft
+                        }
+                    )
+                )
+            }
+
             v.findViewById<TextView>(R.id.title).text = ep.displayTitle()
-            v.findViewById<View>(R.id.bars).visibility = if (isCur && playing) View.VISIBLE else View.GONE
 
             // Étiquette : en cours, n-1, n+1, n+2, n+3
             val chip = v.findViewById<TextView>(R.id.chip)
@@ -422,9 +632,7 @@ class MainActivity : Activity() {
                 k in 1..3 -> "n+$k"
                 else -> null
             }
-            if (role == null) {
-                chip.visibility = View.GONE
-            } else {
+            if (role != null) {
                 chip.visibility = View.VISIBLE
                 chip.text = role
                 if (k == 0) {
@@ -436,65 +644,51 @@ class MainActivity : Activity() {
                 }
             }
 
-            v.findViewById<TextView>(R.id.sub).text = describe(ep, isCur, playing)
+            v.findViewById<TextView>(R.id.dur).text = formatHuman(ep.durationMs)
 
-            // État du fichier : téléchargement, sur le téléphone, en ligne
-            val icon = v.findViewById<ImageView>(R.id.stIcon)
-            val text = v.findViewById<TextView>(R.id.stText)
-            val prog = v.findViewById<ProgressBar>(R.id.stProg)
+            // Petite icône du fichier : sur le téléphone, en ligne, ou téléchargement
+            val icon = v.findViewById<ImageView>(R.id.fileIcon)
+            val filePct = v.findViewById<TextView>(R.id.filePct)
             val color: Int
             when {
                 dl != null && dl.first == ep.guid -> {
                     icon.setImageResource(R.drawable.ic_download)
-                    text.text = "${dl.second} %"
-                    prog.visibility = View.VISIBLE
-                    prog.progress = dl.second
+                    filePct.visibility = View.VISIBLE
+                    filePct.text = "${dl.second}%"
                     color = getColor(R.color.soft)
                 }
                 store.isDownloaded(ep.guid) -> {
                     icon.setImageResource(R.drawable.ic_phone_check)
-                    text.text = "Sur le\ntéléphone"
-                    prog.visibility = View.GONE
                     color = getColor(R.color.ok)
                 }
                 else -> {
                     icon.setImageResource(R.drawable.ic_cloud)
-                    text.text = "En ligne"
-                    prog.visibility = View.GONE
                     color = getColor(R.color.soft)
                 }
             }
             icon.imageTintList = ColorStateList.valueOf(color)
-            text.setTextColor(color)
+
+            v.findViewById<TextView>(R.id.guests).apply {
+                if (ep.guests.isEmpty()) visibility = View.GONE else text = ep.guests
+            }
 
             if (isCur) v.setBackgroundColor(getColor(R.color.tint))
-            v.setOnClickListener { onEpisodeClicked(ep) }
+            attachTouch(v, ep)
             rows.addView(v)
         }
 
-        val n = store.fileCount()
-        cacheText.text = "Sur le téléphone : $n émissions · ${store.cacheMb()} Mo " +
+        cacheText.text = "✓ Sur le téléphone : ${store.fileCount()} émissions · ${store.cacheMb()} Mo " +
             "(la précédente, celle en cours et les 3 suivantes)"
         updatePlayerUi()
     }
 
-    private fun describe(ep: Episode, isCur: Boolean, playing: Boolean): String {
-        val c = controller
-        if (isCur) {
-            val pos = if (c != null && c.currentMediaItem?.mediaId == ep.guid) c.currentPosition
-            else store.position(ep.guid)
-            val verb = if (playing) "En écoute" else "Arrêtée"
-            return "$verb à ${formatClock(pos)} sur ${formatHuman(ep.durationMs)}"
-        }
-        val pos = store.position(ep.guid)
-        return when {
-            store.isDone(ep) -> "Écoutée"
-            pos > 0 -> "Arrêtée à ${formatHuman(pos)} sur ${formatHuman(ep.durationMs)}"
-            else -> "Pas encore écoutée · ${formatHuman(ep.durationMs)}"
-        }
-    }
+    private fun weekStart(ep: Episode): LocalDate =
+        Instant.ofEpochMilli(ep.pubDateMs).atZone(PARIS).toLocalDate().with(DayOfWeek.MONDAY)
 
     companion object {
         const val EXTRA_FROM_NOTIFICATION = "from_notification"
+        private const val LONG_PRESS_MS = 5_000L
+        private val PARIS: ZoneId = ZoneId.of("Europe/Paris")
+        private val WEEK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM", Locale.FRANCE)
     }
 }

@@ -1,5 +1,6 @@
 package fr.jbp.grossestetes
 
+import android.text.Html
 import android.util.Xml
 import org.xmlpull.v1.XmlPullParser
 import java.io.IOException
@@ -63,6 +64,8 @@ object Feed {
         var url = ""
         var dur = ""
         var size = 0L
+        var desc = ""
+        var summary = ""
 
         var event = p.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
@@ -71,11 +74,14 @@ object Feed {
                     "item" -> {
                         inItem = true
                         title = ""; guid = ""; pub = ""; url = ""; dur = ""; size = 0L
+                        desc = ""; summary = ""
                     }
                     "title" -> if (inItem) title = p.nextText().trim()
                     "guid" -> if (inItem) guid = p.nextText().trim()
                     "pubDate" -> if (inItem) pub = p.nextText().trim()
                     "itunes:duration" -> if (inItem) dur = p.nextText().trim()
+                    "description" -> if (inItem) desc = readAllText(p)
+                    "itunes:summary" -> if (inItem) summary = readAllText(p)
                     "enclosure" -> if (inItem) {
                         url = p.getAttributeValue(null, "url") ?: ""
                         size = p.getAttributeValue(null, "length")?.toLongOrNull() ?: 0L
@@ -85,12 +91,41 @@ object Feed {
                 inItem = false
                 val date = parseDate(pub)
                 if (url.isNotEmpty() && date > 0) {
-                    out += Episode(guid.ifEmpty { url }, title, date, url, parseDuration(dur), size)
+                    val guests = guestsFrom(summary).ifEmpty { guestsFrom(desc) }
+                    out += Episode(guid.ifEmpty { url }, title, date, url, parseDuration(dur), size, guests)
                 }
             }
             event = p.next()
         }
         return out
+    }
+
+    /** Lit tout le texte d'une balise, même si elle contient d'autres balises. */
+    private fun readAllText(p: XmlPullParser): String {
+        val sb = StringBuilder()
+        var depth = 1
+        while (depth > 0) {
+            when (p.next()) {
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.END_TAG -> depth--
+                XmlPullParser.TEXT -> sb.append(p.text)
+                XmlPullParser.END_DOCUMENT -> return sb.toString()
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Le descriptif d'une intégrale commence par la liste des invités :
+     * « Avec Gérard Jugnot, Eric Laugérias, … et Michel Fau ! Retrouvez tous les jours… »
+     * On ne garde que cette phrase.
+     */
+    fun guestsFrom(raw: String): String {
+        if (raw.isBlank()) return ""
+        val plain = Html.fromHtml(raw, Html.FROM_HTML_MODE_LEGACY).toString()
+            .replace(Regex("\\s+"), " ").trim()
+        val m = Regex("(?i)\\bavec\\b[^!?]*").find(plain) ?: return ""
+        return m.value.substringBefore("Retrouvez").trim().trimEnd(',', ' ', '.')
     }
 
     private fun parseDate(s: String): Long = try {

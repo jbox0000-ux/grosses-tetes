@@ -15,6 +15,7 @@
         android:background="@drawable/grab" />
 
     <TextView
+        android:id="@+id/sheetTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="20dp"

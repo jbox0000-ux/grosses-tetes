@@ -11,6 +11,8 @@ data class Episode(
     val url: String,
     val durationMs: Long,
     val sizeBytes: Long = 0L,
+    /** Invités : « Avec Gérard Jugnot, Eric Laugérias… » */
+    val guests: String = "",
 ) {
     /** "Vendredi 27 novembre 2026" -> "Vendredi 27 novembre" (affichage) */
     fun displayTitle(): String = shortTitle().replace(Regex("\\s+\\d{4}$"), "")
@@ -29,6 +31,7 @@ data class Episode(
         .put("url", url)
         .put("dur", durationMs)
         .put("size", sizeBytes)
+        .put("guests", guests)
 
     companion object {
         fun fromJson(o: JSONObject) = Episode(
@@ -38,6 +41,7 @@ data class Episode(
             url = o.getString("url"),
             durationMs = o.optLong("dur", 0L),
             sizeBytes = o.optLong("size", 0L),
+            guests = o.optString("guests", ""),
         )
     }
 }

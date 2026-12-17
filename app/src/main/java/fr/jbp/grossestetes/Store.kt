@@ -189,6 +189,37 @@ class Store(context: Context) {
         forgetBefore(chrono[maxOf(i - 1, 0)].pubDateMs)
     }
 
+    /** Marque une émission écoutée (ou de nouveau non écoutée), sans changer l'émission en cours. */
+    fun markDone(guid: String, done: Boolean) {
+        positions.edit()
+            .putBoolean("done_$guid", done)
+            .putLong("pos_$guid", 0L)
+            .commit()
+    }
+
+    /** L'émission suivante dans l'ordre de diffusion, pas encore écoutée. */
+    fun nextAfter(ep: Episode): Episode? =
+        episodes().filter { it.pubDateMs > ep.pubDateMs && !isDone(it) }.minByOrNull { it.pubDateMs }
+
+    /** Part écoutée, de 0 à 100. */
+    fun percent(ep: Episode): Int {
+        if (isDone(ep)) return 100
+        if (ep.durationMs <= 0) return 0
+        return ((position(ep.guid) * 100) / ep.durationMs).toInt().coerceIn(0, 99)
+    }
+
+    // ---------- Minuteur de sommeil ----------
+
+    /** Heure d'arrêt (ms) ou 0 si pas de minuteur en minutes. */
+    var sleepEnd: Long
+        get() = prefs.getLong(KEY_SLEEP_END, 0L)
+        set(value) = prefs.edit().putLong(KEY_SLEEP_END, value).apply()
+
+    /** Arrêt à la fin de l'émission en cours. */
+    var sleepEndOfEpisode: Boolean
+        get() = prefs.getBoolean(KEY_SLEEP_EOE, false)
+        set(value) = prefs.edit().putBoolean(KEY_SLEEP_EOE, value).apply()
+
     // ---------- Téléchargement en cours (pour l'affichage) ----------
 
     fun setDownloading(guid: String?, pct: Int) {
@@ -265,6 +296,8 @@ class Store(context: Context) {
         const val KEY_FEED_GUIDS = "feed_guids"
         const val KEY_FLOOR = "floor"
         const val KEY_DL = "downloading"
+        const val KEY_SLEEP_END = "sleep_end"
+        const val KEY_SLEEP_EOE = "sleep_eoe"
 
         /** Nombre d'émissions les plus anciennes du flux considérées « sur le départ ». */
         const val AT_RISK = 3

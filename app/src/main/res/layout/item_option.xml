@@ -38,5 +38,14 @@
             android:layout_height="wrap_content"
             android:textColor="@color/soft"
             android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/guests"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/soft"
+            android:textSize="13sp" />
     </LinearLayout>
 </LinearLayout>

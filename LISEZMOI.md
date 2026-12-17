@@ -1,4 +1,4 @@
-# Grosses Têtes – appli perso (version 0.4)
+# Grosses Têtes – appli perso (version 0.5)
 
 ## Ce que fait l'appli
 
@@ -12,6 +12,11 @@
 - **Pas d'historique** : les émissions n-2 et plus anciennes disparaissent de « Mes émissions », avec leur position d'écoute.
 - **Menu « Choisir l'émission en cours »** (icône ☰ en haut à droite) : toutes les intégrales du flux, sans limite de date. L'émission choisie devient l'émission en cours, en pause, et le cache se recale autour d'elle.
 - **Thème rouge** et icône **GT**, à l'identique de l'aperçu.
+- **Mes émissions** dans l'ordre de diffusion (l'émission en cours en 2e ligne), avec une séparation rouge entre deux semaines.
+- Sur chaque ligne : **pourcentage écouté**, date, étiquette (n-1, en cours, n+1…), durée, petite icône du fichier, puis les **invités** sur 2 lignes (3 lignes pour l'émission en cours, dans le bandeau rouge).
+- **Appui long de 5 s** sur une émission : marquée comme écoutée (ou de nouveau non écoutée).
+- **Minuteur de sommeil** (icône lune) : 15, 30, 60 minutes ou fin de l'émission.
+- **Enchaînement** : à la fin d'une émission, la suivante démarre après 10 secondes, avec un bouton « Annuler ». Fonctionne aussi écran éteint.
 - **En cas de retard** : le flux ne garde qu'environ 9 intégrales (2 semaines). Toute émission non écoutée qui va bientôt en sortir est téléchargée, même au-delà de n+3, et reste sur le téléphone après sa disparition du flux.
 - Téléchargements **en Wi-Fi uniquement**, vérifiés toutes les 2 heures et à chaque changement d'émission.
   Le bouton « Actualiser » force la mise à jour et le téléchargement, même en 4G/5G.
