@@ -10,7 +10,7 @@
   Dès que tu passes à l'émission suivante, la n-2 est supprimée et une nouvelle émission est téléchargée.
   Cela occupe environ 500 Mo (5 émissions d'environ 100 Mo).
 - **Pas d'historique** : les émissions n-2 et plus anciennes disparaissent de « Mes émissions », avec leur position d'écoute.
-- **Menu « Choisir l'émission en cours »** (bouton sous le lecteur ou icône ☰) : toutes les intégrales du flux, sans limite de date. L'émission choisie devient l'émission en cours, en pause, et le cache se recale autour d'elle.
+- **Menu « Choisir l'émission en cours »** (icône ☰ en haut à droite) : toutes les intégrales du flux, sans limite de date. L'émission choisie devient l'émission en cours, en pause, et le cache se recale autour d'elle.
 - **Thème rouge** et icône **GT**, à l'identique de l'aperçu.
 - **En cas de retard** : le flux ne garde qu'environ 9 intégrales (2 semaines). Toute émission non écoutée qui va bientôt en sortir est téléchargée, même au-delà de n+3, et reste sur le téléphone après sa disparition du flux.
 - Téléchargements **en Wi-Fi uniquement**, vérifiés toutes les 2 heures et à chaque changement d'émission.

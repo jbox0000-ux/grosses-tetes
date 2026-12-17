@@ -41,12 +41,10 @@ class MainActivity : Activity() {
     private lateinit var label: TextView
     private lateinit var title: TextView
     private lateinit var meta: TextView
-    private lateinit var wave: WaveformView
     private lateinit var seek: SeekBar
     private lateinit var tPos: TextView
     private lateinit var tDur: TextView
     private lateinit var btnPlay: ImageButton
-    private lateinit var where: TextView
     private lateinit var statusText: TextView
     private lateinit var netText: TextView
     private lateinit var rows: LinearLayout
@@ -88,12 +86,10 @@ class MainActivity : Activity() {
         label = findViewById(R.id.label)
         title = findViewById(R.id.title)
         meta = findViewById(R.id.meta)
-        wave = findViewById(R.id.wave)
         seek = findViewById(R.id.seek)
         tPos = findViewById(R.id.tPos)
         tDur = findViewById(R.id.tDur)
         btnPlay = findViewById(R.id.btnPlay)
-        where = findViewById(R.id.where)
         statusText = findViewById(R.id.status)
         netText = findViewById(R.id.net)
         rows = findViewById(R.id.rows)
@@ -107,7 +103,6 @@ class MainActivity : Activity() {
             App.refreshNow(this, force = true)
         }
         findViewById<View>(R.id.btnMenu).setOnClickListener { showPicker() }
-        findViewById<View>(R.id.btnPick).setOnClickListener { showPicker() }
 
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
@@ -397,14 +392,9 @@ class MainActivity : Activity() {
             tPos.text = formatClock(position)
         }
         tDur.text = formatClock(duration)
-        wave.progress = if (duration > 0) position.toFloat() / duration else 0f
 
         btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         btnPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
-
-        where.text = if (ep == null) "" else
-            (if (store.isDownloaded(ep.guid)) "Sur le téléphone" else "En ligne") +
-                " · position sauvée toutes les 7 s"
     }
 
     private fun refreshList() {
