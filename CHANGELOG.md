@@ -2,6 +2,15 @@
 
 Les numéros entre parenthèses sont les numéros internes (`versionCode`) comparés par le bouton « Nouvelle version ».
 
+## 0.7
+
+*21 décembre 2026 (8)*
+
+- Le numéro de version s'affiche en bas de la liste et en haut du menu ☰.
+- Un appui sur ce numéro vérifie tout de suite s'il existe une nouvelle version, et le dit clairement (nouvelle version, déjà à jour, ou vérification impossible).
+- Heure de fin estimée sous la durée de l'émission en cours (« fini vers 16h42 »).
+- Petit lecteur du téléphone (panneau Samsung, écran verrouillé, casque, voiture) : ⏮ recule de 30 s et ⏭ avance de 30 s.
+
 ## 0.6.1
 
 *21 décembre 2026 (7)*

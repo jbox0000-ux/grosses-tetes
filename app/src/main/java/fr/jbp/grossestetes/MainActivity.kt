@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     private lateinit var seek: SeekBar
     private lateinit var tPos: TextView
     private lateinit var tDur: TextView
+    private lateinit var tEnd: TextView
+    private lateinit var verText: TextView
     private lateinit var btnPlay: ImageButton
     private lateinit var btnSleep: ImageButton
     private var sleepBgDefault: Drawable? = null
@@ -76,6 +78,7 @@ class MainActivity : Activity() {
     private var waitingGuid: String? = null
     private var dragFrom: Long = -1L
     private var updating = false
+    private var checking = false
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -118,6 +121,7 @@ class MainActivity : Activity() {
         seek = findViewById(R.id.seek)
         tPos = findViewById(R.id.tPos)
         tDur = findViewById(R.id.tDur)
+        tEnd = findViewById(R.id.tEnd)
         btnPlay = findViewById(R.id.btnPlay)
         btnSleep = findViewById(R.id.btnSleep)
         sleepBgDefault = btnSleep.background
@@ -126,6 +130,9 @@ class MainActivity : Activity() {
         netText = findViewById(R.id.net)
         rows = findViewById(R.id.rows)
         cacheText = findViewById(R.id.cacheText)
+        verText = findViewById(R.id.verText)
+        verText.text = versionLabel()
+        verText.setOnClickListener { checkNow { verText.text = it } }
         nextBar = findViewById(R.id.nextBar)
         nextText = findViewById(R.id.nextText)
         playRing = findViewById(R.id.playRing)
@@ -476,6 +483,19 @@ class MainActivity : Activity() {
         }
         val currentId = currentId()
         openSheet(getString(R.string.pick), "Toutes les intégrales disponibles : ${all.size}.") { opts, dialog ->
+            val ver = TextView(this).apply {
+                text = versionLabel()
+                gravity = Gravity.CENTER
+                setTextColor(getColor(R.color.soft))
+                textSize = 13f
+                setPadding(0, dp(14), 0, dp(10))
+                setOnClickListener {
+                    checkNow { msg ->
+                        text = msg
+                    }
+                }
+            }
+            opts.addView(ver)
             for (ep in all) {
                 val pos = store.position(ep.guid)
                 val state = when {
@@ -650,6 +670,35 @@ class MainActivity : Activity() {
 
     // ---------- Nouvelle version ----------
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun versionLabel(): String =
+        "Grosses Têtes v${Updater.installedName(this)} · touche pour chercher une mise à jour"
+
+    /** Vérifie tout de suite s'il existe une version plus récente et le dit clairement. */
+    private fun checkNow(say: (String) -> Unit) {
+        if (checking || updating) return
+        checking = true
+        say("Vérification en cours…")
+        Thread {
+            val result = Updater.check(applicationContext)
+            runOnUiThread {
+                checking = false
+                updateUpdUi()
+                val msg = when (result) {
+                    Updater.Result.UPDATE ->
+                        "Nouvelle version ${store.updateName} disponible : touche « Installer » en haut de la liste"
+                    Updater.Result.UP_TO_DATE ->
+                        "✓ Pas de nouvelle version : tu as la dernière (v${Updater.installedName(this)})"
+                    Updater.Result.ERROR ->
+                        "Vérification impossible (pas de réseau ?). Réessaie plus tard."
+                }
+                say(msg)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
     private fun updateUpdUi() {
         if (updating) return
         val code = store.updateCode
@@ -799,6 +848,14 @@ class MainActivity : Activity() {
             tPos.text = formatClock(position)
         }
         tDur.text = formatClock(duration)
+        if (duration > 0 && ep != null && !store.isDone(ep)) {
+            val remaining = (duration - position).coerceAtLeast(0L)
+            val end = java.time.LocalTime.now().plusSeconds(remaining / 1000)
+            tEnd.text = "fini vers " + String.format(java.util.Locale.FRANCE, "%dh%02d", end.hour, end.minute)
+            tEnd.visibility = View.VISIBLE
+        } else {
+            tEnd.visibility = View.GONE
+        }
 
         val w = waitingGuid
         if (w != null) {

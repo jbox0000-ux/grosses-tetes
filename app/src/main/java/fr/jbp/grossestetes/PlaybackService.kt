@@ -10,6 +10,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -18,10 +19,8 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.SilenceMediaSource
-import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
@@ -180,28 +179,38 @@ class PlaybackService : MediaSessionService() {
             this, 0, openApp, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, ThirtySecondPlayer(player))
             .setCallback(SessionCallback())
             .setSessionActivity(pending)
-            .setCustomLayout(notificationButtons())
             .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
-    /** Boutons −30 s et +30 s dans la notification, l'écran verrouillé et la voiture. */
-    private fun notificationButtons(): ImmutableList<CommandButton> = ImmutableList.of(
-        CommandButton.Builder()
-            .setDisplayName(getString(R.string.back))
-            .setIconResId(R.drawable.ic_replay)
-            .setPlayerCommand(Player.COMMAND_SEEK_BACK)
-            .build(),
-        CommandButton.Builder()
-            .setDisplayName(getString(R.string.fwd))
-            .setIconResId(R.drawable.ic_forward)
-            .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
-            .build(),
-    )
+    /**
+     * Ce que voient le petit lecteur Samsung, l'écran verrouillé, le casque et la voiture :
+     * « précédent » = −30 s et « suivant » = +30 s (ils ignorent les boutons personnalisés).
+     * Seule la copie vue par le système est modifiée ; l'enchaînement interne n'est pas touché.
+     */
+    private class ThirtySecondPlayer(wrapped: Player) : ForwardingPlayer(wrapped) {
+        override fun getAvailableCommands(): Player.Commands =
+            super.getAvailableCommands().buildUpon()
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .build()
+
+        override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
+        override fun hasPreviousMediaItem(): Boolean = true
+        override fun hasNextMediaItem(): Boolean = true
+
+        override fun seekToPrevious() = seekBack()
+        override fun seekToNext() = seekForward()
+        override fun seekToPreviousMediaItem() = seekBack()
+        override fun seekToNextMediaItem() = seekForward()
+    }
 
     private fun isEpisode(id: String?): Boolean = !id.isNullOrEmpty() && store.episode(id) != null
 
@@ -270,26 +279,6 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class SessionCallback : MediaSession.Callback {
-
-        /** La notification n'affiche ni « précédent » ni « suivant », mais −30 s et +30 s. */
-        override fun onConnect(
-            session: MediaSession,
-            controller: MediaSession.ControllerInfo,
-        ): MediaSession.ConnectionResult {
-            if (session.isMediaNotificationController(controller)) {
-                val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
-                    .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
-                    .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .remove(Player.COMMAND_SEEK_TO_NEXT)
-                    .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    .build()
-                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                    .setAvailablePlayerCommands(commands)
-                    .setCustomLayout(notificationButtons())
-                    .build()
-            }
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
-        }
 
         /** L'écran envoie juste l'identifiant de l'émission ; on retrouve ici son fichier. */
         override fun onAddMediaItems(

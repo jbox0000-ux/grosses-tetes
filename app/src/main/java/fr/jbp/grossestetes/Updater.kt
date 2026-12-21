@@ -28,8 +28,20 @@ object Updater {
         0
     }
 
-    /** À appeler hors du fil principal. Mémorise la version disponible, s'il y en a une plus récente. */
-    fun check(ctx: Context) {
+    /** Nom de la version installée, par exemple « 0.7 ». */
+    fun installedName(ctx: Context): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
+    } catch (e: Exception) {
+        "?"
+    }
+
+    enum class Result { UPDATE, UP_TO_DATE, ERROR }
+
+    /**
+     * À appeler hors du fil principal. Mémorise la version disponible, s'il y en a une plus récente,
+     * et dit ce qui s'est passé : nouvelle version, déjà à jour, ou vérification impossible.
+     */
+    fun check(ctx: Context): Result {
         val store = Store(ctx)
         try {
             val conn = Http.open(LATEST)
@@ -55,11 +67,13 @@ object Updater {
                 store.updateUrl = url
                 store.updateName = name
                 store.updateCode = code
-            } else {
-                store.updateCode = 0
+                return Result.UPDATE
             }
+            store.updateCode = 0
+            return Result.UP_TO_DATE
         } catch (e: Exception) {
             // pas de réseau, GitHub indisponible… on réessaiera plus tard
+            return Result.ERROR
         }
     }
 
