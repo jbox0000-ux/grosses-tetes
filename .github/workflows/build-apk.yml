@@ -3,6 +3,10 @@ name: Fabriquer l'APK
 on:
   push:
     branches: [main]
+    # Une modification qui ne touche que la documentation ne publie pas de nouvelle version
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -40,7 +44,20 @@ jobs:
           VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+')
           VN=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
           TAG="vc${VC}-b${{ github.run_number }}"
+          # Pas de doublon : si cette version (versionCode) est déjà publiée, on s'arrête là.
+          if gh api "repos/${{ github.repository }}/releases" --jq '.[].tag_name' | grep -q "^vc${VC}-"; then
+            echo "Version ${VN} (${VC}) déjà publiée : pas de nouvelle release."
+            exit 0
+          fi
+          # Notes de la release : la section de CHANGELOG.md pour cette version
+          awk -v v="## ${VN}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          {
+            echo ""
+            echo "---"
+            echo "**Installer ou mettre à jour** : sur le téléphone, touche *GrossesTetes.apk* ci-dessous puis *Installer* (ou bouton « Installer » dans l'appli, à partir de la 0.6)."
+            echo "Ne désinstalle jamais l'appli avant une mise à jour : la nouvelle version s'installe par-dessus et garde tout."
+          } >> notes.md
           gh release create "$TAG" GrossesTetes.apk \
             --title "Grosses Têtes ${VN}" \
-            --notes "Ouvre ce lien sur le téléphone, touche GrossesTetes.apk puis Installer." \
+            --notes-file notes.md \
             --latest
