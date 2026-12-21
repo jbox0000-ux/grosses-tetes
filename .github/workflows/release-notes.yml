@@ -1,0 +1,59 @@
+name: Notes des versions
+
+# Recopie les sections de CHANGELOG.md dans les notes de chaque release déjà publiée.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'CHANGELOG.md'
+      - '.github/workflows/release-notes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Mettre à jour les notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'EOF'
+          import json, re, subprocess
+
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          # Sections « ## 0.6 » … et numéro interne « (6) » de chaque version
+          sections, codes = {}, {}
+          for m in re.finditer(r"^## (\S+)\n(.*?)(?=^## |\Z)", text, re.S | re.M):
+              ver, body = m.group(1), m.group(2).strip()
+              sections[ver] = body
+              c = re.search(r"\((\d+)\)", body)
+              if c:
+                  codes[int(c.group(1))] = ver
+
+          # Premières releases, publiées avant la numérotation « vcN »
+          legacy = {"build-1": 3, "build-2": 4, "build-3": 5}
+          footer = ("\n\n---\n**Installer ou mettre à jour** : sur le téléphone, touche *GrossesTetes.apk* "
+                    "ci-dessous puis *Installer* (ou bouton « Installer » dans l'appli, à partir de la 0.6).\n"
+                    "Ne désinstalle jamais l'appli avant une mise à jour : la nouvelle version s'installe "
+                    "par-dessus et garde tout.")
+
+          releases = json.loads(subprocess.check_output(
+              ["gh", "api", "repos/${{ github.repository }}/releases?per_page=100"]))
+          for r in releases:
+              tag = r["tag_name"]
+              m = re.match(r"vc(\d+)-", tag)
+              code = int(m.group(1)) if m else legacy.get(tag)
+              ver = codes.get(code)
+              if not ver:
+                  print(f"{tag} : version inconnue, ignorée")
+                  continue
+              open("notes.md", "w", encoding="utf-8").write(sections[ver] + footer)
+              subprocess.check_call(["gh", "release", "edit", tag,
+                                     "--title", f"Grosses Têtes {ver}", "--notes-file", "notes.md"])
+              print(f"{tag} -> Grosses Têtes {ver}")
+          EOF
