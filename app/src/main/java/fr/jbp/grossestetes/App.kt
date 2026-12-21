@@ -47,5 +47,32 @@ class App : Application() {
                 "manual-refresh", ExistingWorkPolicy.APPEND_OR_REPLACE, request
             )
         }
+
+        /** Mise à jour différée : sert à libérer le cache gardé pour le retour, après 10 min. */
+        fun refreshLater(ctx: Context, delayMs: Long) {
+            val request = OneTimeWorkRequestBuilder<RefreshWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setInputData(workDataOf(RefreshWorker.KEY_FORCE to false))
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork(
+                "return-expiry", ExistingWorkPolicy.REPLACE, request
+            )
+        }
+
+        /**
+         * Téléchargement prioritaire de l'émission que tu veux écouter maintenant,
+         * sur n'importe quel réseau (4G comprise), sans attendre les autres.
+         */
+        fun downloadNow(ctx: Context, guid: String) {
+            val request = OneTimeWorkRequestBuilder<RefreshWorker>()
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                )
+                .setInputData(workDataOf(RefreshWorker.KEY_ONLY to guid))
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork(
+                "play-$guid", ExistingWorkPolicy.KEEP, request
+            )
+        }
     }
 }

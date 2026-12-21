@@ -108,9 +108,9 @@ class Store(context: Context) {
     fun isDownloaded(guid: String) = file(guid).exists()
 
     /** Le fichier local s'il est téléchargé, sinon l'adresse internet (lecture en direct). */
-    fun uriFor(ep: Episode): Uri {
+    fun uriFor(ep: Episode): Uri? {
         val f = file(ep.guid)
-        return if (f.exists()) Uri.fromFile(f) else Uri.parse(ep.url)
+        return if (f.exists()) Uri.fromFile(f) else null // jamais de lecture en ligne
     }
 
     /**
@@ -208,6 +208,101 @@ class Store(context: Context) {
         return ((position(ep.guid) * 100) / ep.durationMs).toInt().coerceIn(0, 99)
     }
 
+    /** n-1, n, n+1, n+2, n+3 autour d'une émission. */
+    fun windowAround(guid: String): List<Episode> {
+        val chrono = episodes().sortedBy { it.pubDateMs }
+        val i = chrono.indexOfFirst { it.guid == guid }
+        if (i < 0) return emptyList()
+        return listOf(i - 1, i, i + 1, i + 2, i + 3).filter { it in chrono.indices }.map { chrono[it] }
+    }
+
+    // ---------- Retour à l'endroit quitté (10 minutes) ----------
+
+    data class ReturnOffer(val guid: String, val positionMs: Long, val untilMs: Long)
+
+    fun offerReturn(guid: String, positionMs: Long) {
+        positions.edit()
+            .putString(KEY_RET_GUID, guid)
+            .putLong(KEY_RET_POS, positionMs)
+            .putLong(KEY_RET_UNTIL, System.currentTimeMillis() + RETURN_MS)
+            .commit()
+        log("Retour proposé : ${episode(guid)?.displayTitle() ?: guid} à ${formatClock(positionMs)}")
+    }
+
+    /** L'offre de retour en cours, ou null si aucune (ou expirée). */
+    fun returnOffer(): ReturnOffer? {
+        val guid = positions.getString(KEY_RET_GUID, null) ?: return null
+        val until = positions.getLong(KEY_RET_UNTIL, 0L)
+        if (System.currentTimeMillis() >= until) return null
+        return ReturnOffer(guid, positions.getLong(KEY_RET_POS, 0L), until)
+    }
+
+    fun clearReturn() {
+        positions.edit().remove(KEY_RET_GUID).remove(KEY_RET_POS).remove(KEY_RET_UNTIL).commit()
+    }
+
+    // ---------- Reprise : recul de 3 s, ou 15 s après plus d'une heure de pause ----------
+
+    var pausedAt: Long
+        get() = positions.getLong(KEY_PAUSED_AT, 0L)
+        set(value) {
+            positions.edit().putLong(KEY_PAUSED_AT, value).commit()
+        }
+
+    fun resumeBackMs(): Long {
+        val p = pausedAt
+        return if (p > 0 && System.currentTimeMillis() - p > 3_600_000L) 15_000L else 3_000L
+    }
+
+    // ---------- Place libre ----------
+
+    fun freeBytes(): Long = try {
+        android.os.StatFs(app.filesDir.path).availableBytes
+    } catch (e: Exception) {
+        Long.MAX_VALUE
+    }
+
+    // ---------- Journal des 50 derniers événements ----------
+
+    fun log(message: String) {
+        synchronized(LOG_LOCK) {
+            try {
+                val f = File(app.filesDir, "journal.txt")
+                val stamp = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.FRANCE)
+                    .format(java.util.Date())
+                val lines = (if (f.exists()) f.readLines() else emptyList()) + "$stamp  $message"
+                f.writeText(lines.takeLast(50).joinToString("\n"))
+            } catch (e: Exception) {
+                // le journal ne doit jamais faire planter l'appli
+            }
+        }
+    }
+
+    /** Du plus récent au plus ancien. */
+    fun journal(): List<String> = synchronized(LOG_LOCK) {
+        try {
+            val f = File(app.filesDir, "journal.txt")
+            if (f.exists()) f.readLines().filter { it.isNotBlank() }.reversed() else emptyList()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    // ---------- Nouvelle version disponible ----------
+
+    var updateCode: Int
+        get() = prefs.getInt(KEY_UPD_CODE, 0)
+        set(value) = prefs.edit().putInt(KEY_UPD_CODE, value).apply()
+    var updateName: String
+        get() = prefs.getString(KEY_UPD_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPD_NAME, value).apply()
+    var updateUrl: String
+        get() = prefs.getString(KEY_UPD_URL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_UPD_URL, value).apply()
+    var updateCheckedAt: Long
+        get() = prefs.getLong(KEY_UPD_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_UPD_AT, value).apply()
+
     // ---------- Minuteur de sommeil ----------
 
     /** Heure d'arrêt (ms) ou 0 si pas de minuteur en minutes. */
@@ -244,9 +339,16 @@ class Store(context: Context) {
     fun cleanup() {
         val keep = downloadTargets().map { safeName(it.guid) }.toMutableSet()
         currentGuid?.let { keep += safeName(it) }
+        // Pendant les 10 min où le retour est proposé : on garde le cache de l'émission quittée.
+        returnOffer()?.let { r -> windowAround(r.guid).forEach { keep += safeName(it.guid) } }
+        val busy = synchronized(IN_PROGRESS) { IN_PROGRESS.map { safeName(it) }.toSet() }
+        val titles = episodes().associateBy { safeName(it.guid) }
         dir.listFiles()?.forEach { f ->
             val base = f.name.removeSuffix(".part").removeSuffix(".mp3")
-            if (base !in keep) f.delete()
+            if (base !in keep && base !in busy) {
+                f.delete()
+                if (f.name.endsWith(".mp3")) log("Supprimée : ${titles[base]?.displayTitle() ?: base}")
+            }
         }
     }
 
@@ -257,6 +359,23 @@ class Store(context: Context) {
     /** Télécharge dans un fichier temporaire puis le renomme : jamais de fichier à moitié écrit. */
     fun download(ep: Episode, onProgress: (Int) -> Unit) {
         val target = file(ep.guid)
+        if (target.exists()) return
+        // Une même émission n'est jamais téléchargée deux fois en même temps :
+        // si une autre tâche s'en occupe déjà, on attend qu'elle ait fini.
+        while (true) {
+            val mine = synchronized(IN_PROGRESS) { IN_PROGRESS.add(ep.guid) }
+            if (mine) break
+            Thread.sleep(1_000)
+            if (target.exists()) return
+        }
+        try {
+            downloadLocked(ep, target, onProgress)
+        } finally {
+            synchronized(IN_PROGRESS) { IN_PROGRESS.remove(ep.guid) }
+        }
+    }
+
+    private fun downloadLocked(ep: Episode, target: File, onProgress: (Int) -> Unit) {
         if (target.exists()) return
         val part = File(dir, target.name + ".part")
         val conn = Http.open(ep.url)
@@ -298,6 +417,17 @@ class Store(context: Context) {
         const val KEY_DL = "downloading"
         const val KEY_SLEEP_END = "sleep_end"
         const val KEY_SLEEP_EOE = "sleep_eoe"
+        const val KEY_RET_GUID = "ret_guid"
+        const val KEY_RET_POS = "ret_pos"
+        const val KEY_RET_UNTIL = "ret_until"
+        const val KEY_PAUSED_AT = "paused_at"
+        const val KEY_UPD_CODE = "upd_code"
+        const val KEY_UPD_NAME = "upd_name"
+        const val KEY_UPD_URL = "upd_url"
+        const val KEY_UPD_AT = "upd_at"
+        const val RETURN_MS = 10 * 60_000L
+        private val LOG_LOCK = Any()
+        private val IN_PROGRESS = mutableSetOf<String>()
 
         /** Nombre d'émissions les plus anciennes du flux considérées « sur le départ ». */
         const val AT_RISK = 3

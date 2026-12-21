@@ -1,4 +1,4 @@
-# Grosses Têtes – appli perso (version 0.5)
+# Grosses Têtes – appli perso (version 0.6)
 
 ## Ce que fait l'appli
 
@@ -16,6 +16,13 @@
 - Sur chaque ligne : **pourcentage écouté**, date, étiquette (n-1, en cours, n+1…), durée, petite icône du fichier, puis les **invités** sur 2 lignes (3 lignes pour l'émission en cours, dans le bandeau rouge).
 - **Appui long de 5 s** sur une émission : marquée comme écoutée (ou de nouveau non écoutée).
 - **Minuteur de sommeil** (icône lune) : 15, 30, 60 minutes ou fin de l'émission.
+- **Retour à l'endroit quitté** : après un changement d'émission ou un saut de plus de 5 min, un bandeau propose de revenir pendant 10 min (appui court : retour ; maintenu 5 s : fermé). Le cache de l'émission quittée est gardé pendant ce temps.
+- **Jamais de lecture en ligne** : une émission pas encore téléchargée l'est en priorité (même en 4G), la lecture démarre dès que le fichier est prêt.
+- **Reprise** : 3 s de recul, 15 s après plus d'une heure de pause.
+- **Place libre** : sous 1 Go, seules l'émission en cours et la suivante sont téléchargées.
+- **Journal** : appui long sur l'icône GT.
+- **Notification / écran verrouillé** : icône GT, date, invités, boutons −30 s / +30 s.
+- **Nouvelle version** : un bandeau « Installer » apparaît dans l'appli quand une version plus récente existe.
 - **Enchaînement** : à la fin d'une émission, la suivante démarre après 10 secondes, avec un bouton « Annuler ». Fonctionne aussi écran éteint.
 - **En cas de retard** : le flux ne garde qu'environ 9 intégrales (2 semaines). Toute émission non écoutée qui va bientôt en sortir est téléchargée, même au-delà de n+3, et reste sur le téléphone après sa disparition du flux.
 - Téléchargements **en Wi-Fi uniquement**, vérifiés toutes les 2 heures et à chaque changement d'émission.

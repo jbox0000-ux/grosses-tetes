@@ -62,6 +62,20 @@ class MainActivity : Activity() {
     private lateinit var cacheText: TextView
     private lateinit var nextBar: View
     private lateinit var nextText: TextView
+    private lateinit var playRing: android.widget.ProgressBar
+    private lateinit var playPct: TextView
+    private lateinit var waitLine: TextView
+    private lateinit var updBar: View
+    private lateinit var updText: TextView
+    private lateinit var retBar: View
+    private lateinit var retHold: View
+    private lateinit var retText: TextView
+    private lateinit var retLeft: TextView
+
+    /** Émission demandée mais pas encore téléchargée : la lecture démarre dès que le fichier est prêt. */
+    private var waitingGuid: String? = null
+    private var dragFrom: Long = -1L
+    private var updating = false
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
@@ -114,6 +128,19 @@ class MainActivity : Activity() {
         cacheText = findViewById(R.id.cacheText)
         nextBar = findViewById(R.id.nextBar)
         nextText = findViewById(R.id.nextText)
+        playRing = findViewById(R.id.playRing)
+        playPct = findViewById(R.id.playPct)
+        waitLine = findViewById(R.id.waitLine)
+        updBar = findViewById(R.id.updBar)
+        updText = findViewById(R.id.updText)
+        retBar = findViewById(R.id.retBar)
+        retHold = findViewById(R.id.retHold)
+        retText = findViewById(R.id.retText)
+        retLeft = findViewById(R.id.retLeft)
+
+        findViewById<View>(R.id.logo).setOnLongClickListener { showJournal(); true }
+        findViewById<View>(R.id.updGo).setOnClickListener { installUpdate() }
+        attachReturnTouch()
 
         findViewById<View>(R.id.btnBack).setOnClickListener { controller?.seekBack() }
         findViewById<View>(R.id.btnFwd).setOnClickListener { controller?.seekForward() }
@@ -130,10 +157,23 @@ class MainActivity : Activity() {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) tPos.text = formatClock(progress * 1000L)
             }
-            override fun onStartTrackingTouch(sb: SeekBar) { dragging = true }
+            override fun onStartTrackingTouch(sb: SeekBar) {
+                dragging = true
+                val c = controller
+                dragFrom = if (c != null && c.currentMediaItem?.mediaId?.let { store.episode(it) } != null)
+                    c.currentPosition else -1L
+            }
             override fun onStopTrackingTouch(sb: SeekBar) {
                 dragging = false
-                controller?.seekTo(sb.progress * 1000L)
+                val c = controller ?: return
+                val to = sb.progress * 1000L
+                val id = c.currentMediaItem?.mediaId
+                // Saut de plus de 5 minutes : on propose de revenir à l'endroit quitté.
+                if (dragFrom >= 0 && id != null && kotlin.math.abs(to - dragFrom) > BIG_JUMP_MS) {
+                    offerReturn(id, dragFrom)
+                }
+                dragFrom = -1L
+                c.seekTo(to)
             }
         })
     }
@@ -151,6 +191,14 @@ class MainActivity : Activity() {
         statusText.text = store.status
         updateNet()
         updateSleepUi()
+        updateReturnUi()
+        updateUpdUi()
+        if (System.currentTimeMillis() - store.updateCheckedAt > 6 * 3_600_000L) {
+            Thread {
+                Updater.check(applicationContext)
+                runOnUiThread { updateUpdUi() }
+            }.start()
+        }
 
         if (System.currentTimeMillis() - store.lastRefresh > 2 * 3_600_000L) {
             App.refreshNow(this, force = false)
@@ -205,23 +253,47 @@ class MainActivity : Activity() {
         prepareEpisode(ep, play = false)
     }
 
-    private fun playEpisode(ep: Episode) = prepareEpisode(ep, play = true)
+    private fun playEpisode(ep: Episode, offer: Boolean = false) = prepareEpisode(ep, play = true, offer = offer)
 
-    private fun prepareEpisode(ep: Episode, play: Boolean) {
+    /**
+     * Charge une émission dans le lecteur.
+     * offer = true : changement volontaire d'émission, on propose le retour pendant 10 min.
+     * startAt : position exacte (retour) ; sinon position enregistrée moins le recul (3 s ou 15 s).
+     * Jamais de lecture en ligne : si le fichier n'est pas là, on le télécharge en priorité
+     * et la lecture démarre dès qu'il est prêt.
+     */
+    private fun prepareEpisode(ep: Episode, play: Boolean, offer: Boolean = false, startAt: Long? = null) {
         val c = controller ?: return
         // On mémorise la position de l'émission qu'on quitte (si elle n'est pas finie).
-        c.currentMediaItem?.mediaId?.let { oldId ->
-            if (oldId != ep.guid && store.episode(oldId) != null && !store.isFinished(oldId) &&
-                c.playbackState != Player.STATE_ENDED
+        val oldId = c.currentMediaItem?.mediaId?.takeIf { store.episode(it) != null } ?: store.currentGuid
+        if (oldId != null && oldId != ep.guid) {
+            val oldPos = if (c.currentMediaItem?.mediaId == oldId) c.currentPosition else store.position(oldId)
+            if (!store.isFinished(oldId) && c.playbackState != Player.STATE_ENDED &&
+                c.currentMediaItem?.mediaId == oldId
             ) {
-                store.savePosition(oldId, c.currentPosition)
+                store.savePosition(oldId, oldPos)
             }
+            if (offer && !store.isFinished(oldId)) offerReturn(oldId, oldPos)
         }
         if (store.isDone(ep)) store.markDone(ep.guid, false)
         store.currentGuid = ep.guid
-        // Reprise avec 3 secondes de recul pour ne pas perdre le début de la phrase.
+        if (startAt != null) store.savePosition(ep.guid, startAt)
+
+        if (!store.isDownloaded(ep.guid)) {
+            // Pas encore sur le téléphone : on vide le lecteur et on attend le fichier.
+            c.pause()
+            c.clearMediaItems()
+            if (play) {
+                waitingGuid = ep.guid
+                store.log("En attente du téléchargement : ${ep.displayTitle()}")
+            }
+            App.downloadNow(this, ep.guid)
+            refreshList()
+            return
+        }
+        waitingGuid = null
         val saved = store.position(ep.guid)
-        val start = if (saved > 3_000) saved - 3_000 else 0L
+        val start = startAt ?: (saved - store.resumeBackMs()).coerceAtLeast(0L)
         val item = MediaItem.Builder()
             .setMediaId(ep.guid)
             .setMediaMetadata(
@@ -239,14 +311,27 @@ class MainActivity : Activity() {
 
     private fun togglePlay() {
         val c = controller ?: return
+        if (waitingGuid != null) {
+            waitingGuid = null
+            Toast.makeText(this, "Lecture annulée, le téléchargement continue", Toast.LENGTH_SHORT).show()
+            updatePlayerUi()
+            return
+        }
         when {
             isActuallyPlaying(c) -> c.pause()
             c.mediaItemCount == 0 || c.playbackState == Player.STATE_ENDED -> {
-                val ep = store.resumeTarget() ?: store.episodes().firstOrNull() ?: return
+                val ep = store.currentGuid?.let { store.episode(it) }?.takeIf { !store.isDone(it) }
+                    ?: store.resumeTarget() ?: store.episodes().firstOrNull() ?: return
                 playEpisode(ep)
             }
             c.playbackState == Player.STATE_IDLE -> { c.prepare(); c.play() }
-            else -> c.play()
+            else -> {
+                // Reprise : recul de 3 s, ou 15 s après plus d'une heure de pause.
+                if (c.currentMediaItem?.mediaId?.let { store.episode(it) } != null) {
+                    c.seekTo((c.currentPosition - store.resumeBackMs()).coerceAtLeast(0L))
+                }
+                c.play()
+            }
         }
     }
 
@@ -255,7 +340,7 @@ class MainActivity : Activity() {
         if (c.currentMediaItem?.mediaId == ep.guid && c.playbackState != Player.STATE_ENDED) {
             togglePlay()
         } else {
-            playEpisode(ep)
+            playEpisode(ep, offer = true)
         }
     }
 
@@ -283,6 +368,7 @@ class MainActivity : Activity() {
     private fun markDone(ep: Episode) {
         if (store.isDone(ep)) {
             store.markDone(ep.guid, false)
+            store.log("Marquée non écoutée : ${ep.displayTitle()}")
             Toast.makeText(this, "${ep.displayTitle()} : marquée non écoutée", Toast.LENGTH_SHORT).show()
             refreshList()
             return
@@ -290,6 +376,7 @@ class MainActivity : Activity() {
         val isCurrent = ep.guid == currentId()
         if (isCurrent) controller?.pause()
         store.markDone(ep.guid, true)
+        store.log("Marquée écoutée : ${ep.displayTitle()}")
         if (isCurrent) {
             // L'émission en cours est finie : la suivante devient l'émission en cours, en pause.
             store.nextAfter(ep)?.let { prepareEpisode(it, play = false) }
@@ -416,7 +503,12 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val oldId = currentId()
+        val oldPos = controller?.takeIf { it.currentMediaItem?.mediaId == oldId }?.currentPosition
+            ?: oldId?.let { store.position(it) } ?: 0L
+        if (oldId != null && store.episode(oldId) != null && !store.isFinished(oldId)) offerReturn(oldId, oldPos)
         store.chooseCurrent(ep.guid)
+        store.log("Émission en cours choisie : ${ep.displayTitle()}")
         if (controller != null) prepareEpisode(ep, play = false) else refreshList()
         App.refreshNow(this, force = false) // le cache se recale autour d'elle
         Toast.makeText(this, "${ep.displayTitle()} devient l'émission en cours", Toast.LENGTH_SHORT).show()
@@ -467,6 +559,146 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- Retour à l'endroit quitté (10 minutes) ----------
+
+    private fun offerReturn(guid: String, positionMs: Long) {
+        store.offerReturn(guid, positionMs)
+        App.refreshLater(this, Store.RETURN_MS + 5_000L) // libère le cache gardé à l'expiration
+        updateReturnUi()
+    }
+
+    private fun updateReturnUi() {
+        val r = store.returnOffer()
+        val ep = r?.let { store.episode(it.guid) }
+        if (r == null || ep == null) {
+            retBar.visibility = View.GONE
+            return
+        }
+        retText.text = "↩ Revenir à ${ep.displayTitle()} · ${formatClock(r.positionMs)}"
+        retLeft.text = "${((r.untilMs - System.currentTimeMillis()) + 59_999) / 60_000} min"
+        retBar.visibility = View.VISIBLE
+    }
+
+    private fun goBack() {
+        val r = store.returnOffer() ?: return
+        val ep = store.episode(r.guid) ?: return
+        val c = controller ?: return
+        val wasPlaying = isActuallyPlaying(c)
+        store.clearReturn()
+        store.log("Retour à ${ep.displayTitle()} · ${formatClock(r.positionMs)}")
+        if (c.currentMediaItem?.mediaId == ep.guid) {
+            c.seekTo(r.positionMs) // même émission : on revient juste à la seconde quittée
+        } else {
+            store.chooseCurrent(ep.guid)
+            prepareEpisode(ep, play = wasPlaying, offer = false, startAt = r.positionMs)
+        }
+        App.refreshNow(this, force = false) // le cache se recale
+        updateReturnUi()
+        Toast.makeText(this, "Retour à ${ep.displayTitle()} · ${formatClock(r.positionMs)}", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Appui court : retour. Appui maintenu 5 s : on ferme le bandeau (et on libère le cache). */
+    private fun attachReturnTouch() {
+        var fired = false
+        val action = Runnable {
+            fired = true
+            retHold.animate().cancel()
+            retHold.scaleX = 0f
+            store.clearReturn()
+            store.log("Retour abandonné")
+            App.refreshNow(this, force = false)
+            updateReturnUi()
+            Toast.makeText(this, "Bandeau de retour fermé", Toast.LENGTH_SHORT).show()
+        }
+        retBar.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    fired = false
+                    retHold.scaleX = 0f
+                    retHold.animate().scaleX(1f).setDuration(LONG_PRESS_MS)
+                        .setInterpolator(LinearInterpolator()).start()
+                    handler.postDelayed(action, LONG_PRESS_MS)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(action)
+                    retHold.animate().cancel()
+                    retHold.scaleX = 0f
+                }
+            }
+            false
+        }
+        retBar.setOnClickListener { if (fired) fired = false else goBack() }
+    }
+
+    // ---------- Journal (appui long sur l'icône GT) ----------
+
+    private fun showJournal() {
+        val lines = store.journal()
+        openSheet(getString(R.string.journal), getString(R.string.journal_sub)) { opts, _ ->
+            val pad = (resources.displayMetrics.density * 20).toInt()
+            val padV = (resources.displayMetrics.density * 8).toInt()
+            for (line in lines.ifEmpty { listOf("Aucun événement") }) {
+                val tv = TextView(this)
+                tv.text = line
+                tv.textSize = 14f
+                tv.setTextColor(getColor(R.color.ink))
+                tv.setPadding(pad, padV, pad, padV)
+                opts.addView(tv)
+            }
+        }
+    }
+
+    // ---------- Nouvelle version ----------
+
+    private fun updateUpdUi() {
+        if (updating) return
+        val code = store.updateCode
+        if (code > Updater.installedCode(this) && store.updateUrl.isNotEmpty()) {
+            updText.text = "Nouvelle version ${store.updateName} disponible"
+            updBar.visibility = View.VISIBLE
+        } else {
+            updBar.visibility = View.GONE
+        }
+    }
+
+    private fun installUpdate() {
+        if (updating) return
+        if (!Updater.ensurePermission(this)) {
+            Toast.makeText(
+                this, "Autorise l'installation pour Grosses Têtes, puis retouche « Installer »",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val url = store.updateUrl
+        if (url.isEmpty()) return
+        updating = true
+        updText.text = "Téléchargement de la mise à jour…"
+        Thread {
+            try {
+                var last = -1
+                val apk = Updater.download(applicationContext, url) { pct ->
+                    if (pct != last) {
+                        last = pct
+                        runOnUiThread { updText.text = "Téléchargement de la mise à jour… $pct %" }
+                    }
+                }
+                store.log("Mise à jour ${store.updateName} téléchargée")
+                runOnUiThread {
+                    updating = false
+                    updText.text = "Nouvelle version ${store.updateName} prête"
+                    Updater.install(this, apk)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    updating = false
+                    updateUpdUi()
+                    Toast.makeText(this, "Échec du téléchargement de la mise à jour", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     // ---------- Affichage ----------
 
     private val playerListener = object : Player.Listener {
@@ -487,6 +719,12 @@ class MainActivity : Activity() {
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             Store.KEY_EPISODES, Store.KEY_FILES, Store.KEY_DL -> {
+                val w = waitingGuid
+                if (w != null && store.isDownloaded(w)) {
+                    // Le fichier attendu est prêt : la lecture démarre.
+                    waitingGuid = null
+                    store.episode(w)?.let { prepareEpisode(it, play = true) }
+                }
                 refreshList()
                 if (loadAfterRefresh && store.episodes().isNotEmpty()) {
                     loadAfterRefresh = false
@@ -502,6 +740,7 @@ class MainActivity : Activity() {
         override fun run() {
             updatePlayerUi()
             updateSleepUi()
+            updateReturnUi()
             if (++tick % 5 == 0) {
                 refreshList()
                 updateNet()
@@ -561,8 +800,24 @@ class MainActivity : Activity() {
         }
         tDur.text = formatClock(duration)
 
-        btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        btnPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+        val w = waitingGuid
+        if (w != null) {
+            val dl = store.downloading()
+            val pct = if (dl != null && dl.first == w) dl.second else 0
+            btnPlay.setImageDrawable(null)
+            btnPlay.contentDescription = "Téléchargement $pct %"
+            playRing.visibility = View.VISIBLE
+            playRing.progress = pct
+            playPct.visibility = View.VISIBLE
+            playPct.text = "$pct %"
+            waitLine.visibility = View.VISIBLE
+        } else {
+            playRing.visibility = View.GONE
+            playPct.visibility = View.GONE
+            waitLine.visibility = View.GONE
+            btnPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+            btnPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+        }
 
         // Bandeau d'enchaînement pendant les 10 s de silence
         if (c != null && playing && inChainPause(c)) {
@@ -688,6 +943,7 @@ class MainActivity : Activity() {
     companion object {
         const val EXTRA_FROM_NOTIFICATION = "from_notification"
         private const val LONG_PRESS_MS = 5_000L
+        private const val BIG_JUMP_MS = 5 * 60_000L
         private val PARIS: ZoneId = ZoneId.of("Europe/Paris")
         private val WEEK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMMM", Locale.FRANCE)
     }

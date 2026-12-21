@@ -18,4 +18,9 @@
     <string name="sleep">Minuteur de sommeil</string>
     <string name="sleep_sub">La lecture s\'arrête toute seule.</string>
     <string name="cancel">Annuler</string>
+    <string name="waiting">Téléchargement de l\'émission : la lecture démarre dès qu\'il est terminé</string>
+    <string name="install">Installer</string>
+    <string name="journal">Journal</string>
+    <string name="journal_sub">Les 50 derniers événements, du plus récent au plus ancien.</string>
+    <string name="journal_hint">Journal (appui long)</string>
 </resources>

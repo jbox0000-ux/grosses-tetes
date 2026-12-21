@@ -36,8 +36,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="build-${{ github.run_number }}"
+          # Numéro et nom de version lus dans app/build.gradle.kts (lus par le bouton « Nouvelle version »)
+          VC=$(grep -oE 'versionCode = [0-9]+' app/build.gradle.kts | grep -oE '[0-9]+')
+          VN=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
+          TAG="vc${VC}-b${{ github.run_number }}"
           gh release create "$TAG" GrossesTetes.apk \
-            --title "Grosses Têtes – version ${{ github.run_number }}" \
+            --title "Grosses Têtes ${VN}" \
             --notes "Ouvre ce lien sur le téléphone, touche GrossesTetes.apk puis Installer." \
             --latest

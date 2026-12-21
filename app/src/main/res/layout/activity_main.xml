@@ -24,9 +24,10 @@
             android:paddingBottom="6dp">
 
             <ImageView
+                android:id="@+id/logo"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:importantForAccessibility="no"
+                android:contentDescription="@string/journal_hint"
                 android:src="@drawable/ic_gt_logo" />
 
             <TextView
@@ -169,17 +170,43 @@
                         android:textStyle="bold" />
                 </FrameLayout>
 
-                <ImageButton
-                    android:id="@+id/btnPlay"
+                <FrameLayout
                     android:layout_width="84dp"
                     android:layout_height="84dp"
                     android:layout_marginStart="26dp"
                     android:layout_marginEnd="26dp"
-                    android:background="@drawable/play_bg"
-                    android:contentDescription="@string/play"
-                    android:elevation="8dp"
-                    android:scaleType="center"
-                    android:src="@drawable/ic_play" />
+                    android:elevation="8dp">
+
+                    <ImageButton
+                        android:id="@+id/btnPlay"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="@drawable/play_bg"
+                        android:contentDescription="@string/play"
+                        android:scaleType="center"
+                        android:src="@drawable/ic_play" />
+
+                    <!-- Attente du téléchargement : anneau et pourcentage -->
+                    <ProgressBar
+                        android:id="@+id/playRing"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:indeterminate="false"
+                        android:max="100"
+                        android:progressDrawable="@drawable/ring_progress"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/playPct"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:textColor="@color/red"
+                        android:textSize="18sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+                </FrameLayout>
 
                 <FrameLayout
                     android:id="@+id/btnFwd"
@@ -208,6 +235,17 @@
                         android:textStyle="bold" />
                 </FrameLayout>
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/waitLine"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:text="@string/waiting"
+                android:textColor="#E6FFFFFF"
+                android:textSize="13sp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/sleepLine"
@@ -259,6 +297,47 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
+            <LinearLayout
+                android:id="@+id/updBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/upd_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="6dp"
+                android:paddingBottom="6dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/updText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textColor="@color/ink"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/updGo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:background="@drawable/cancel_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="@string/install"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -291,6 +370,55 @@
                 android:textSize="13sp" />
         </LinearLayout>
     </ScrollView>
+
+    <!-- ===== Bandeau de retour : appui court = retour, maintenu 5 s = fermé ===== -->
+    <FrameLayout
+        android:id="@+id/retBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginEnd="16dp"
+        android:background="@drawable/ret_bg"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/retHold"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/ret_fill"
+            android:scaleX="0"
+            android:transformPivotX="0dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:minHeight="52dp"
+            android:orientation="horizontal"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp">
+
+            <TextView
+                android:id="@+id/retText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="@color/red"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/retLeft"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:textColor="@color/soft"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </FrameLayout>
 
     <!-- ===== Bandeau d'enchaînement : « Vendredi 11 décembre dans 8 s » ===== -->
     <LinearLayout
