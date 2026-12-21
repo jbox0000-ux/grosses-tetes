@@ -2,6 +2,12 @@
 
 Les numéros entre parenthèses sont les numéros internes (`versionCode`) comparés par le bouton « Nouvelle version ».
 
+## 0.6.1
+
+*21 décembre 2026 (7)*
+
+- Correction : le bandeau « ↩ Revenir à … » occupait tout le bas de l'écran et cachait la liste « Mes émissions ». Il a maintenant une hauteur fixe, sur une seule ligne.
+
 ## 0.6
 
 *21 décembre 2026 (6)*
